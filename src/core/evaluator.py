@@ -67,6 +67,18 @@ class AlgorithmAccuracyReport:
         return max(0, self.total_samples - self.total_correct)
 
     @property
+    def absolute_error(self) -> int:
+        """Returns the absolute number of incorrectly recognized characters."""
+        return self.total_incorrect
+
+    @property
+    def relative_error_percent(self) -> float:
+        """Returns the percentage of incorrectly recognized characters."""
+        if self.total_samples == 0:
+            return 0.0
+        return (self.total_incorrect / self.total_samples) * 100.0
+
+    @property
     def overall_accuracy_percent(self) -> float:
         """Returns overall accuracy as a percentage (0.0 to 100.0)."""
         if self.total_samples == 0:
@@ -137,8 +149,16 @@ class AlgorithmAccuracyReport:
 
         lines.append(sub_bar)
         lines.append(
-            f"OVERALL ACCURACY: {self.overall_accuracy_percent:.2f}% "
-            f"({self.total_correct}/{self.total_samples} correct, {self.total_incorrect} errors)"
+            f"OVERALL ACCURACY : {self.overall_accuracy_percent:.2f}%"
+        )
+        lines.append(
+            f"ABSOLUTE ERROR   : {self.absolute_error} characters"
+        )
+        lines.append(
+            f"RELATIVE ERROR   : {self.relative_error_percent:.2f}%"
+        )
+        lines.append(
+            f"CORRECT / TOTAL  : {self.total_correct}/{self.total_samples}"
         )
         lines.append(f"Execution time  : {self.elapsed_seconds:.2f} seconds")
         lines.append(bar)
@@ -161,13 +181,17 @@ class AccuracyComparisonReport:
         lines.append("              OCR ALGORITHMS ACCURACY COMPARISON SUMMARY")
         lines.append(bar)
         lines.append(
-            f"{'Algorithm':<30} {'Total':>8} {'Correct':>9} {'Accuracy (%)':>14} {'Time (s)':>10}"
+            f"{'Algorithm':<25} {'Total':>7} {'Correct':>8} "
+            f"{'Abs. error':>10} {'Accuracy':>10} {'Rel. error':>11}"
         )
         lines.append(sub_bar)
 
         for name, r in self.reports.items():
             lines.append(
-                f"{name:<30} {r.total_samples:>8} {r.total_correct:>9} {r.overall_accuracy_percent:>13.2f}% {r.elapsed_seconds:>9.2f}s"
+                f"{name:<25} {r.total_samples:>7} {r.total_correct:>8} "
+                f"{r.absolute_error:>10} "
+                f"{r.overall_accuracy_percent:>9.2f}% "
+                f"{r.relative_error_percent:>10.2f}%"
             )
 
         lines.append(sub_bar)

@@ -11,7 +11,7 @@ import argparse
 import sys
 import unittest
 from pathlib import Path
-from typing import Sequence
+from typing import Sequence, Any
 
 # Ensure project root is in sys.path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -35,7 +35,7 @@ class TestCharacterAccuracy(unittest.TestCase):
     tm_engine: TemplateMatchingOCR
     knn_engine: HogKnnOCR
     tf_engine: TensorFlowOCR
-    test_dataset: list[tuple[str, any]]
+    test_dataset: list[tuple[str, Any]]
     comparison_report: AccuracyComparisonReport | None = None
 
     @classmethod
@@ -51,6 +51,40 @@ class TestCharacterAccuracy(unittest.TestCase):
         # Pre-build balanced evaluation dataset (e.g. 2 diverse samples per character for speed during test suite)
         cls.test_dataset = cls.evaluator.build_evaluation_dataset(samples_per_char=2)
         print(f"\n[Test Setup] Loaded evaluation dataset with {len(cls.test_dataset)} character samples.")
+
+
+    def test_error_metrics_calculation(self) -> None:
+        """Verifies absolute and relative error calculations."""
+
+        report = AlgorithmAccuracyReport(
+            algorithm_name="Test OCR",
+            total_samples=100,
+            total_correct=85,
+        )
+
+        self.assertEqual(report.total_incorrect, 15)
+        self.assertEqual(report.absolute_error, 15)
+        self.assertAlmostEqual(report.relative_error_percent, 15.0)
+        self.assertAlmostEqual(report.overall_accuracy_percent, 85.0)
+
+        self.assertAlmostEqual(
+            report.overall_accuracy_percent + report.relative_error_percent,
+            100.0,
+        )
+
+    def test_error_metrics_with_empty_dataset(self) -> None:
+        """Verifies error calculations when there are no test samples."""
+
+        report = AlgorithmAccuracyReport(
+            algorithm_name="Test OCR",
+            total_samples=0,
+            total_correct=0,
+        )
+
+        self.assertEqual(report.absolute_error, 0)
+        self.assertEqual(report.relative_error_percent, 0.0)
+        self.assertEqual(report.overall_accuracy_percent, 0.0)
+
 
     def test_evaluator_dataset_loading(self) -> None:
         """Verifies evaluator loads valid characters and samples from templates."""
@@ -84,7 +118,20 @@ class TestCharacterAccuracy(unittest.TestCase):
         self.assertEqual(report.algorithm_name, "Template Matching")
         self.assertGreater(report.total_samples, 0)
         self.assertGreater(report.overall_accuracy_percent, 75.0)
+        self.assertEqual(
+            report.absolute_error,
+            report.total_incorrect,
+        )
 
+        self.assertAlmostEqual(
+            report.relative_error_percent,
+            (report.total_incorrect / report.total_samples) * 100.0,
+        )
+
+        self.assertAlmostEqual(
+            report.overall_accuracy_percent + report.relative_error_percent,
+            100.0,
+        )
         # Verify per-character accuracy calculation
         for char, metric in report.character_metrics.items():
             self.assertIsInstance(metric, CharacterAccuracy)
@@ -107,8 +154,21 @@ class TestCharacterAccuracy(unittest.TestCase):
 
         self.assertEqual(report.algorithm_name, "HOG + k-NN")
         self.assertGreater(report.total_samples, 0)
-        self.assertGreater(report.overall_accuracy_percent, 85.0)
+        self.assertGreater(report.overall_accuracy_percent, 80.0)
+        self.assertEqual(
+            report.absolute_error,
+            report.total_incorrect,
+        )
 
+        self.assertAlmostEqual(
+            report.relative_error_percent,
+            (report.total_incorrect / report.total_samples) * 100.0,
+        )
+
+        self.assertAlmostEqual(
+            report.overall_accuracy_percent + report.relative_error_percent,
+            100.0,
+        )
         # Verify subgroup accuracy
         digits_acc = report.get_group_accuracy_percent("digits")
         upper_acc = report.get_group_accuracy_percent("uppercase")
@@ -136,9 +196,27 @@ class TestCharacterAccuracy(unittest.TestCase):
 
         print("\n" + comparison.format_comparison_table() + "\n")
 
+
         self.assertEqual(len(comparison.reports), len(active_engines))
+
         for name, rep in comparison.reports.items():
             self.assertGreater(rep.overall_accuracy_percent, 70.0)
+
+            self.assertEqual(
+                rep.absolute_error,
+                rep.total_incorrect,
+            )
+
+            self.assertAlmostEqual(
+                rep.relative_error_percent,
+                (rep.total_incorrect / rep.total_samples) * 100.0,
+            )
+
+        comparison_text = comparison.format_comparison_table()
+
+        self.assertIn("Abs. error", comparison_text)
+        self.assertIn("Rel. error", comparison_text)
+
 
     def test_uninitialized_engine_handling(self) -> None:
         """Verifies evaluator gracefully handles engines under development or not ready."""

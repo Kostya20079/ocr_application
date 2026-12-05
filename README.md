@@ -91,14 +91,14 @@ python -m unittest discover tests
 To evaluate per-character accuracy percentages, confusion matrices, and comparison tables for all OCR algorithms:
 ```bash
 # Run unit tests with console accuracy report:
-python -m unittest tests/test_character_accuracy.py
+python -m unittest tests/test_character_accurency.py
 
 # Or run the benchmark tool directly with formatted console output:
-python tests/test_character_accuracy.py
+python tests/test_character_accurency.py
 
 # Optional: customize samples per character or evaluate all dataset templates:
-python tests/test_character_accuracy.py --samples-per-char 5
-python tests/test_character_accuracy.py --all-samples
+python tests/test_character_accurency.py --samples-per-char 5
+python tests/test_character_accurency.py --all-samples
 ```
 
 ### Visualizing Preprocessing & Segmentation Pipeline
