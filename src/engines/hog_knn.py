@@ -11,7 +11,100 @@ from PIL import Image
 from skimage.feature import hog
 from sklearn.neighbors import KNeighborsClassifier
 
+try:
+    import numba
+
+    @numba.njit(fastmath=True)
+    def _hog_32x32_single(img: np.ndarray) -> np.ndarray:
+        """Computes 324-dim L2-Hys HOG descriptor for a single 32x32 uint8/float image."""
+        gx = np.zeros((32, 32), dtype=np.float32)
+        gy = np.zeros((32, 32), dtype=np.float32)
+
+        for r in range(32):
+            for c in range(1, 31):
+                gx[r, c] = float(img[r, c + 1]) - float(img[r, c - 1])
+        for r in range(1, 31):
+            for c in range(32):
+                gy[r, c] = float(img[r + 1, c]) - float(img[r - 1, c])
+
+        cells = np.zeros((4, 4, 9), dtype=np.float32)
+        rad_to_bin = 9.0 / np.pi
+
+        for r in range(32):
+            cr = r // 8
+            for c in range(32):
+                dx = gx[r, c]
+                dy = gy[r, c]
+                mag = np.sqrt(dx * dx + dy * dy)
+                if mag <= 1e-6:
+                    continue
+                ang = np.arctan2(dy, dx)
+                if ang < 0.0:
+                    ang += np.pi
+                elif ang >= np.pi:
+                    ang -= np.pi
+
+                bin_f = ang * rad_to_bin
+                b0 = int(bin_f) % 9
+                b1 = (b0 + 1) % 9
+                frac = bin_f - int(bin_f)
+                cc = c // 8
+                cells[cr, cc, b0] += mag * (1.0 - frac)
+                cells[cr, cc, b1] += mag * frac
+
+        out = np.empty(324, dtype=np.float32)
+        eps = 1e-5
+        idx = 0
+        for br in range(3):
+            for bc in range(3):
+                # 2x2 block of 9-bin cells = 36 dims
+                norm_sq = 0.0
+                for dr in range(2):
+                    for dc in range(2):
+                        for b in range(9):
+                            v = cells[br + dr, bc + dc, b]
+                            norm_sq += v * v
+                inv_norm = 1.0 / np.sqrt(norm_sq + eps * eps)
+
+                # L2-Hys: clip at 0.2 then re-normalize
+                norm_sq2 = 0.0
+                block = np.empty(36, dtype=np.float32)
+                k = 0
+                for dr in range(2):
+                    for dc in range(2):
+                        for b in range(9):
+                            val = cells[br + dr, bc + dc, b] * inv_norm
+                            if val > 0.2:
+                                val = 0.2
+                            block[k] = val
+                            norm_sq2 += val * val
+                            k += 1
+                inv_norm2 = 1.0 / np.sqrt(norm_sq2 + eps * eps)
+                for k in range(36):
+                    out[idx + k] = block[k] * inv_norm2
+                idx += 36
+
+        return out
+
+    @numba.njit(parallel=True, fastmath=True)
+    def _hog_32x32_batch(images: np.ndarray) -> np.ndarray:
+        """Computes 324-dim HOG descriptors for a batch of (N, 32, 32) images in parallel."""
+        n = images.shape[0]
+        feats = np.empty((n, 324), dtype=np.float32)
+        for i in numba.prange(n):
+            feats[i] = _hog_32x32_single(images[i])
+        return feats
+
+    _NUMBA_AVAILABLE = True
+except ImportError:
+    _NUMBA_AVAILABLE = False
+
 from src.core.base import BaseOCREngine
+from src.core.postprocessor import (
+    compute_line_typography,
+    disambiguate_character,
+    disambiguate_line_context,
+)
 from src.core.preprocessor import ImagePreprocessor
 from src.utils.helpers import get_resource_path
 
@@ -88,6 +181,9 @@ class HogKnnOCR(BaseOCREngine):
         if image.shape != self.DEFAULT_NORMALIZED_SIZE:
             image = cv2.resize(image, self.DEFAULT_NORMALIZED_SIZE, interpolation=cv2.INTER_AREA)
 
+        if _NUMBA_AVAILABLE:
+            return _hog_32x32_single(np.ascontiguousarray(image))
+
         features = hog(
             image,
             orientations=self.DEFAULT_ORIENTATIONS,
@@ -96,6 +192,16 @@ class HogKnnOCR(BaseOCREngine):
             block_norm=self.DEFAULT_BLOCK_NORM,
         )
         return np.asarray(features, dtype=np.float32)
+
+    def extract_hog_features_batch(self, images: np.ndarray) -> np.ndarray:
+        """Extracts HOG descriptor matrix from a batch of (N, 32, 32) normalized glyph images."""
+        if len(images) == 0:
+            return np.empty((0, 324), dtype=np.float32)
+
+        if _NUMBA_AVAILABLE:
+            return _hog_32x32_batch(np.ascontiguousarray(images))
+
+        return np.asarray([self.extract_hog_features(im) for im in images], dtype=np.float32)
 
     def save(self, file_path: Path | str) -> None:
         """Serializes and saves the trained classifier to disk.
@@ -141,7 +247,7 @@ class HogKnnOCR(BaseOCREngine):
         normalized = ImagePreprocessor.normalize_character(
             glyph_crop,
             target_size=self.DEFAULT_NORMALIZED_SIZE,
-            is_foreground=True,
+            is_foreground=False,
         )
         feat = self.extract_hog_features(normalized)
         prediction = self.classifier.predict([feat])
@@ -167,6 +273,17 @@ class HogKnnOCR(BaseOCREngine):
         if image is None:
             return "[HOG + k-NN: Recognition output in development]"
 
+        # Support file path input (str or Path)
+        if isinstance(image, (str, Path)):
+            path = Path(image)
+            if not path.is_file():
+                return "[HOG + k-NN: Invalid image format]"
+            try:
+                with Image.open(path) as img:
+                    image = np.asarray(img.convert("RGB"))
+            except (OSError, ValueError):
+                return "[HOG + k-NN: Invalid image format]"
+
         # Support PIL Image conversion
         if isinstance(image, Image.Image):
             image = np.array(image)
@@ -188,13 +305,13 @@ class HogKnnOCR(BaseOCREngine):
             return ""
 
         # Collect glyphs along with paragraph and line indices for batch prediction
-        all_features: list[np.ndarray] = []
+        normalized_glyphs: list[np.ndarray] = []
         char_locations: list[tuple[int, int, bool]] = []  # (para_idx, line_idx, is_space_before)
-        char_meta: list[tuple[int, int, int, int, int, int, bool]] = []  # (cx, cy, cw, ch, line_h, line_median_h, has_hole)
+        char_meta: list[tuple[tuple[int, int, int, int], Any, bool]] = []  # (bbox, LineTypography, has_loop)
         para_line_counts: dict[int, int] = {}
 
         def _has_closed_loop(glyph: np.ndarray) -> bool:
-            contours, hierarchy = cv2.findContours(glyph.copy(), cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
+            _, hierarchy = cv2.findContours(glyph.copy(), cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
             if hierarchy is None:
                 return False
             for h in hierarchy[0]:
@@ -223,9 +340,7 @@ class HogKnnOCR(BaseOCREngine):
                     continue
 
                 line_h = line_slice.shape[0]
-                char_hs = [c["bbox"][3] for c in chars if c["bbox"][3] > 6]
-                sorted_hs = sorted(char_hs)
-                line_median_h = int(sorted_hs[len(sorted_hs) // 3]) if sorted_hs else 14
+                typo = compute_line_typography([c["bbox"] for c in chars], line_h)
 
                 for char_dict in chars:
                     glyph_crop = char_dict["crop"]
@@ -234,78 +349,38 @@ class HogKnnOCR(BaseOCREngine):
                         target_size=self.DEFAULT_NORMALIZED_SIZE,
                         is_foreground=True,
                     )
-                    feat = self.extract_hog_features(normalized)
-                    all_features.append(feat)
+                    normalized_glyphs.append(normalized)
                     char_locations.append((p_idx, l_idx, char_dict.get("is_space_before", False)))
-                    bx, by, bw, bh = char_dict["bbox"]
                     has_loop = _has_closed_loop(glyph_crop)
-                    char_meta.append((
-                        bx,
-                        by,
-                        bw,
-                        bh,
-                        line_h,
-                        line_median_h,
-                        has_loop,
-                    ))
+                    char_meta.append((char_dict["bbox"], typo, has_loop))
 
-        if not all_features:
+        if not normalized_glyphs:
             return ""
 
-        # Batch predict all characters at once with k-NN
-        predictions = self.classifier.predict(np.asarray(all_features, dtype=np.float32))
+        # Batch HOG feature extraction and k-NN prediction
+        features_batch = self.extract_hog_features_batch(np.stack(normalized_glyphs))
+        predictions = self.classifier.predict(features_batch)
 
-        # Reconstruct text hierarchy with typographic case disambiguation and homoglyph correction
+        # Reconstruct text hierarchy with shared typographic case & homoglyph disambiguation
         structured_text: dict[int, dict[int, list[str]]] = {}
-        for (p_idx, l_idx, is_space_before), char_pred, (cx, cy, cw, ch, lh, med_h, has_loop) in zip(
+        for (p_idx, l_idx, is_space_before), char_pred, (bbox, typo, has_loop) in zip(
             char_locations, predictions, char_meta, strict=True
         ):
             pred_str = str(char_pred)
 
-            # 1. Topological loop disambiguation for b vs h
+            # Topological loop disambiguation for b vs h
             if pred_str == "b" and not has_loop:
                 pred_str = "h"
             elif pred_str == "h" and has_loop:
                 pred_str = "b"
 
-            # 2. Case disambiguation for homoglyphs (C/c, S/s, V/v, W/w, Z/z, X/x, U/u)
-            # If inside a word (not preceded by space/boundary), ambiguous letters are lowercase
-            is_word_initial = is_space_before or (p_idx not in structured_text) or (l_idx not in structured_text[p_idx]) or (not structured_text[p_idx][l_idx])
-            if pred_str in ("C", "S", "V", "W", "Z", "X", "U"):
-                if not is_word_initial and ch <= int(med_h * 1.25):
-                    pred_str = pred_str.lower()
-                elif is_word_initial and ch <= int(med_h * 0.95) and cy >= int(lh * 0.2):
-                    pred_str = pred_str.lower()
-            elif pred_str in ("c", "s", "v", "w", "z", "x", "u"):
-                if is_word_initial and (ch >= int(med_h * 1.1) or cy <= int(lh * 0.15)):
-                    pred_str = pred_str.upper()
-
-            # 3. p vs P (lowercase p has a descender reaching bottom of line)
-            if pred_str == "P" and (cy + ch) >= int(lh * 0.85):
-                pred_str = "p"
-            elif pred_str == "p" and (cy + ch) <= int(lh * 0.78) and cy <= int(lh * 0.15):
-                pred_str = "P"
-
-            # 4. y vs Y (lowercase y has descender)
-            if pred_str == "Y" and (cy + ch) >= int(lh * 0.85):
-                pred_str = "y"
-
-            # 5. O vs o vs 0
-            if pred_str in ("O", "0") and ch <= int(med_h * 1.18) and cy >= int(lh * 0.12):
-                pred_str = "o"
-            elif pred_str == "o" and (ch >= int(med_h * 1.35) or cy <= int(lh * 0.05)):
-                pred_str = "O"
-
-            # 6. Punctuation disambiguation
-            if pred_str in ("’", "'", "‘", "}"):
-                if cy >= int(lh * 0.45):
-                    pred_str = ","
-                else:
-                    pred_str = "'"
-            elif pred_str in (":", ";") and ch <= 7 and cw <= 7 and (cy + ch) >= int(lh * 0.65):
-                pred_str = "."
-            elif pred_str == "+" and cw / max(1, ch) >= 1.4 and ch <= 8:
-                pred_str = "-"
+            is_word_initial = (
+                is_space_before
+                or (p_idx not in structured_text)
+                or (l_idx not in structured_text[p_idx])
+                or (not structured_text[p_idx][l_idx])
+            )
+            pred_str = disambiguate_character(pred_str, bbox, typo, is_word_initial=is_word_initial)
 
             if p_idx not in structured_text:
                 structured_text[p_idx] = {}
@@ -319,29 +394,10 @@ class HogKnnOCR(BaseOCREngine):
         recognized_paragraphs: list[str] = []
         for p_idx in sorted(structured_text.keys()):
             para_lines = structured_text[p_idx]
-            clean_lines = []
-            for l_idx in sorted(para_lines.keys()):
-                raw_line = "".join(para_lines[l_idx])
-                # Post-processing: disambiguate digits embedded in alphabetic words
-                # e.g. 'wa11' -> 'wall', 'b1ue' -> 'blue', 'ca1led' -> 'called', 'fr0m' -> 'from'
-                chars_list = list(raw_line)
-                for ci in range(len(chars_list)):
-                    ch_cur = chars_list[ci]
-                    prev_c = chars_list[ci - 1] if ci > 0 else " "
-                    next_c = chars_list[ci + 1] if ci < len(chars_list) - 1 else " "
-
-                    # 1 vs l in word context
-                    if ch_cur == "1" and (prev_c.isalpha() or next_c.isalpha()):
-                        chars_list[ci] = "l"
-                    # I at end of lowercase word, e.g. 'stilI' -> 'still'
-                    elif ch_cur == "I" and prev_c.islower() and (next_c == " " or not next_c.isalpha()):
-                        chars_list[ci] = "l"
-                    # 0 in word context
-                    elif ch_cur == "0" and (prev_c.islower() or next_c.islower()):
-                        chars_list[ci] = "o"
-
-                clean_lines.append("".join(chars_list))
-
+            clean_lines = [
+                disambiguate_line_context("".join(para_lines[l_idx]))
+                for l_idx in sorted(para_lines.keys())
+            ]
             if clean_lines:
                 recognized_paragraphs.append("\n".join(clean_lines))
 

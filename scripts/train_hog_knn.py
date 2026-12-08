@@ -58,7 +58,7 @@ def build_dataset_from_templates(
     with open(index_path, "r", encoding="utf-8") as f:
         metadata: list[dict[str, Any]] = json.load(f)
 
-    features: list[np.ndarray] = []
+    imgs: list[np.ndarray] = []
     labels: list[str] = []
 
     for entry in metadata:
@@ -75,20 +75,116 @@ def build_dataset_from_templates(
         if img is None:
             continue
 
-        feat = ocr_engine.extract_hog_features(img)
-        features.append(feat)
+        if img.shape != ocr_engine.DEFAULT_NORMALIZED_SIZE:
+            img = cv2.resize(img, ocr_engine.DEFAULT_NORMALIZED_SIZE, interpolation=cv2.INTER_AREA)
+
+        imgs.append(img)
         labels.append(char)
 
-    if not features:
+    if not imgs:
         raise RuntimeError(f"No valid template images found in '{t_dir}'.")
 
-    return np.asarray(features, dtype=np.float32), labels
+    features = ocr_engine.extract_hog_features_batch(np.stack(imgs))
+    return features, labels
+
+
+DEFAULT_KAGGLE_DATASET = "thomasqazwsxedc/alphabet-characters-fonts-dataset"
+
+
+def download_kaggle_dataset(dataset_slug: str = DEFAULT_KAGGLE_DATASET) -> Path:
+    """Downloads the Kaggle character font dataset via kagglehub and returns its local path."""
+    import kagglehub
+
+    path = Path(kagglehub.dataset_download(dataset_slug))
+    logger.info("Path to dataset files: %s", path)
+    return path
+
+
+def build_dataset_from_kaggle(
+    dataset_dir: Path | str,
+    ocr_engine: HogKnnOCR,
+    max_samples: int | None = None,
+    chunk_size: int = 32768,
+) -> tuple[np.ndarray, list[str]]:
+    """Loads all 32x32 white-on-black character images from data/dataset and extracts HOG features.
+
+    Supports:
+    - `character_font/images.npy` + `labels.npy` (memory-mapped chunks)
+    - `character_font.npz` (kagglehub archive format with `images` and `labels` arrays)
+    - `Images/<CHAR>/*.png` (or `Images/Images/<CHAR>/*.png`) fallback
+    """
+    d_dir = Path(dataset_dir)
+    npy_imgs_path = d_dir / "character_font" / "images.npy"
+    npy_lbls_path = d_dir / "character_font" / "labels.npy"
+    npz_path = d_dir / "character_font.npz"
+    alphabet = [chr(ord("A") + i) for i in range(26)]
+
+    def _extract_chunked(imgs_arr: np.ndarray, lbls_arr: np.ndarray) -> tuple[np.ndarray, list[str]]:
+        total = len(imgs_arr) if max_samples is None else min(len(imgs_arr), max_samples)
+        if total == 0:
+            return np.empty((0, 324), dtype=np.float32), []
+
+        features = np.empty((total, 324), dtype=np.float32)
+        labels: list[str] = []
+        for start in range(0, total, chunk_size):
+            end = min(total, start + chunk_size)
+            batch_raw = np.asarray(imgs_arr[start:end])
+            # Dataset images are 32x32 black bg (0) with white letter (255, antialiased).
+            # Binarize (> 100 -> 255) to match ImagePreprocessor.normalize_character() at inference.
+            batch_bin = np.where(batch_raw > 100, 255, 0).astype(np.uint8)
+            features[start:end] = ocr_engine.extract_hog_features_batch(batch_bin)
+            labels.extend(alphabet[int(lbl)] for lbl in lbls_arr[start:end])
+        return features, labels
+
+    if npy_imgs_path.exists() and npy_lbls_path.exists():
+        imgs_mmap = np.load(npy_imgs_path, mmap_mode="r")
+        lbls_mmap = np.load(npy_lbls_path, mmap_mode="r")
+        return _extract_chunked(imgs_mmap, lbls_mmap)
+
+    if npz_path.exists():
+        with np.load(npz_path) as data:
+            return _extract_chunked(data["images"], data["labels"])
+
+    images_dir = d_dir / "Images" / "Images"
+    if not images_dir.is_dir():
+        images_dir = d_dir / "Images"
+    if not images_dir.is_dir():
+        logger.info("External dataset not found at %s; skipping.", d_dir)
+        return np.empty((0, 324), dtype=np.float32), []
+
+    imgs_list: list[np.ndarray] = []
+    labels_list: list[str] = []
+    for class_dir in sorted(images_dir.iterdir()):
+        if not class_dir.is_dir() or len(class_dir.name) != 1:
+            continue
+        char = class_dir.name
+        for img_path in class_dir.glob("*.png"):
+            img = cv2.imread(str(img_path), cv2.IMREAD_GRAYSCALE)
+            if img is None:
+                continue
+            if img.shape != ocr_engine.DEFAULT_NORMALIZED_SIZE:
+                img = cv2.resize(img, ocr_engine.DEFAULT_NORMALIZED_SIZE, interpolation=cv2.INTER_AREA)
+            imgs_list.append(np.where(img > 100, 255, 0).astype(np.uint8))
+            labels_list.append(char)
+            if max_samples is not None and len(imgs_list) >= max_samples:
+                break
+        if max_samples is not None and len(imgs_list) >= max_samples:
+            break
+
+    if not imgs_list:
+        return np.empty((0, 324), dtype=np.float32), []
+
+    features = ocr_engine.extract_hog_features_batch(np.stack(imgs_list))
+    return features, labels_list
 
 
 def train_hog_knn(
     templates_dir: Path | str = "data/templates",
+    dataset_dir: Path | str | None = "data/dataset",
     output_model: Path | str = "data/models/hog_knn_model.pkl",
-    n_neighbors: int = 1,
+    n_neighbors: int = 3,
+    max_dataset_samples: int | None = None,
+    download_dataset: bool = False,
     test_sample: Path | str | None = "data/samples/text-sample1.png",
 ) -> Path:
     """Trains, validates, and serializes the HOG + k-NN OCR model.
@@ -132,10 +228,45 @@ def train_hog_knn(
     feature_extractor = HogKnnOCR(model_path=None)
 
     # Ingest and extract features from template dataset
-    X, y = build_dataset_from_templates(templates_path, feature_extractor)
+    X_tpl, y_tpl = build_dataset_from_templates(templates_path, feature_extractor)
 
-    # Train k-NN classifier
-    classifier = KNeighborsClassifier(n_neighbors=n_neighbors, metric="euclidean")
+    if download_dataset:
+        ds_path = download_kaggle_dataset()
+    elif dataset_dir:
+        ds_path = Path(dataset_dir)
+        if not ds_path.is_absolute():
+            ds_path = PROJECT_ROOT / ds_path
+        if not ds_path.exists():
+            try:
+                ds_path = download_kaggle_dataset()
+            except Exception as exc:
+                logger.warning("Could not auto-download Kaggle dataset: %s", exc)
+    else:
+        ds_path = None
+
+    if ds_path is not None:
+        X_kag, y_kag = build_dataset_from_kaggle(
+            ds_path,
+            feature_extractor,
+            max_samples=max_dataset_samples,
+        )
+        if len(X_kag) > 0:
+            logger.info("Loaded %d images from dataset at %s.", len(X_kag), ds_path)
+            X = np.vstack([X_tpl, X_kag])
+            y = y_tpl + y_kag
+        else:
+            X, y = X_tpl, y_tpl
+    else:
+        X, y = X_tpl, y_tpl
+
+    # Train k-NN classifier (brute-force BLAS is fastest for 324-dim HOG vectors)
+    classifier = KNeighborsClassifier(
+        n_neighbors=n_neighbors,
+        weights="distance",
+        algorithm="brute",
+        metric="euclidean",
+        n_jobs=-1,
+    )
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", category=UserWarning)
         classifier.fit(X, y)
@@ -207,10 +338,28 @@ def parse_args() -> argparse.Namespace:
         help="Destination path for the serialized model artifact (.pkl)",
     )
     parser.add_argument(
+        "--dataset-dir",
+        "-d",
+        type=str,
+        default="data/dataset",
+        help="Path to external 32x32 character dataset directory (optional)",
+    )
+    parser.add_argument(
+        "--download-dataset",
+        action="store_true",
+        help="Download latest Kaggle dataset via kagglehub before training",
+    )
+    parser.add_argument(
+        "--max-dataset-samples",
+        type=int,
+        default=None,
+        help="Optional cap on number of images loaded from dataset-dir (default: load all)",
+    )
+    parser.add_argument(
         "--n-neighbors",
         "-k",
         type=int,
-        default=1,
+        default=3,
         help="Number of nearest neighbors for classification",
     )
     parser.add_argument(
@@ -244,8 +393,11 @@ def main() -> int:
     try:
         train_hog_knn(
             templates_dir=args.templates_dir,
+            dataset_dir=args.dataset_dir,
             output_model=args.output_model,
             n_neighbors=args.n_neighbors,
+            max_dataset_samples=args.max_dataset_samples,
+            download_dataset=args.download_dataset,
             test_sample=test_sample,
         )
         return 0
