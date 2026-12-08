@@ -1,0 +1,7 @@
+Page 2- Half-page text
+
+This section is designed to occupy approximately half a page in a standard Word docu-ment. It contains several sentences with ordinary punctuation, numbers, and words that an OCR system should be able to recognize.
+
+Optical character recognition converts text in an image or scanned document into machine-readable characters. The quality of the result can depend on the font, spacing. contrast, image resolution, and alignment of the original page.
+
+For this test, check whether the application preserves paragraph order, spaces, punctua-tion, capital letters, and the following sample values: 17, 2048, 3.14159, and 2026.

@@ -1,0 +1,11 @@
+Page 3-Full-page text
+
+A reliable document recognition system should extract text from different parts of a page. It should detect headings, regular paragraphs, punctuation marks, and numbers without changing their original meaning. This page provides a longer sample for testing the recognition of a complete page of text.
+
+Documents are often created for many different purposes. A student may prepare lec-ture notes, a researcher may review an academic article, and an employee may process invoices or reports. In each case, accurate text extraction can make information easier to search, edit, archive, and share with other people.
+
+The quick brown fox jumps over the lazy dog. This sentence contains every letter of the English alphabet at least once. OCR systems often use sentences like this to evaluate char-acter recognition. Here is another useful sequence: ABCDEFGHIJKLMNOPQRSTUVWXYZ Lowercase letters are included too: abcdefghijklmnopqrstuvwxyz.
+
+Numbers and symbols are also important. Consider this example: Order 5831 was cre-ated on 15 November 2026 at 09:45. The total amount was 249.99 PLN, including 23% tax. The reference code was PL-2026-AZ-0042. A simple calculation is 125+75= 200, while 12 x8=96.
+
+Formatting can affect the way text is recognized. A heading may be larger or bolder than the paragraph below it. A list may contain separate items, and each item should remain distinct after extraction. The following list can be used to check line and paragraph sepa-ration:

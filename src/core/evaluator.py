@@ -411,3 +411,57 @@ class CharacterAccuracyEvaluator:
             comparison.reports[engine.name] = report
 
         return comparison
+
+    @staticmethod
+    def _levenshtein_distance(a: str, b: str) -> int:
+        """Computes character-level Levenshtein edit distance between two strings."""
+        if a == b:
+            return 0
+        if not a:
+            return len(b)
+        if not b:
+            return len(a)
+
+        prev = list(range(len(b) + 1))
+        for i, ca in enumerate(a, start=1):
+            curr = [i]
+            for j, cb in enumerate(b, start=1):
+                cost = 0 if ca == cb else 1
+                curr.append(min(
+                    curr[j - 1] + 1,
+                    prev[j] + 1,
+                    prev[j - 1] + cost,
+                ))
+            prev = curr
+        return prev[-1]
+
+    def evaluate_image(
+        self,
+        engines: Sequence[BaseOCREngine],
+        image_path: Path | str,
+        expected_text: str,
+    ) -> AccuracyComparisonReport:
+        """Evaluates multiple OCR engines on a single image against expected text."""
+        comparison = AccuracyComparisonReport()
+        expected = expected_text.strip()
+
+        for engine in engines:
+            start = time.perf_counter()
+            try:
+                predicted = (engine.recognize(image_path) or "").strip()
+            except Exception:
+                predicted = ""
+            elapsed = time.perf_counter() - start
+
+            total = max(len(expected), len(predicted), 1)
+            dist = self._levenshtein_distance(expected, predicted)
+            correct = max(0, total - dist)
+
+            comparison.reports[engine.name] = AlgorithmAccuracyReport(
+                algorithm_name=engine.name,
+                total_samples=total,
+                total_correct=correct,
+                elapsed_seconds=elapsed,
+            )
+
+        return comparison

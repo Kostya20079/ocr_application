@@ -15,7 +15,7 @@ import time
 import queue
 import threading
 import tkinter as tk
-from tkinter import ttk, filedialog, messagebox
+from tkinter import ttk, filedialog, messagebox, font as tkfont
 from pathlib import Path
 
 try:
@@ -43,8 +43,62 @@ def _enable_high_dpi() -> None:
                 pass
 
 
-def _setup_theme_styles(style: ttk.Style) -> None:
+def _pick_ui_font(root: tk.Misc) -> str:
+    """Selects the cleanest available sans-serif UI font for the current OS."""
+    try:
+        available = set(tkfont.families(root))
+    except Exception:
+        available = set()
+    candidates = (
+        "Inter",
+        "Segoe UI",
+        "SF Pro Text",
+        "Ubuntu",
+        "Noto Sans",
+        "Cantarell",
+        "DejaVu Sans",
+    )
+    for name in candidates:
+        if name in available:
+            return name
+    return "TkDefaultFont"
+
+
+def _pick_mono_font(root: tk.Misc) -> str:
+    """Selects the cleanest available monospace font for the current OS."""
+    try:
+        available = set(tkfont.families(root))
+    except Exception:
+        available = set()
+    candidates = (
+        "JetBrains Mono",
+        "Fira Code",
+        "Cascadia Code",
+        "Consolas",
+        "Ubuntu Mono",
+        "DejaVu Sans Mono",
+    )
+    for name in candidates:
+        if name in available:
+            return name
+    return "TkFixedFont"
+
+
+def _scaled_size(base: int, scale: float) -> int:
+    """Returns a font size scaled by ui_scale, clamped to at least 7."""
+    return max(7, int(round(base * scale)))
+
+
+def _setup_theme_styles(
+    style: ttk.Style,
+    ui_font: str = "Segoe UI",
+    ui_scale: float = 1.0,
+) -> None:
     """Configures a modern, colorful, and high-contrast theme palette."""
+    def f(size: int, weight: str | None = None) -> tuple:
+        s = _scaled_size(size, ui_scale)
+        return (ui_font, s, weight) if weight else (ui_font, s)
+
     try:
         style.theme_use("clam")
     except Exception:
@@ -63,7 +117,7 @@ def _setup_theme_styles(style: ttk.Style) -> None:
         ".",
         background=bg_main,
         foreground=text_main,
-        font=("Segoe UI", 9)
+        font=f(9)
     )
     style.configure("TFrame", background=bg_main)
     style.configure(
@@ -82,20 +136,20 @@ def _setup_theme_styles(style: ttk.Style) -> None:
         "TLabelframe.Label",
         background=card_bg,
         foreground=text_main,
-        font=("Segoe UI", 10, "bold")
+        font=f(10, "bold")
     )
 
     style.configure(
         "TLabel",
         background=bg_main,
         foreground=text_main,
-        font=("Segoe UI", 9)
+        font=f(9)
     )
     style.configure(
         "Card.TLabel",
         background=card_bg,
         foreground=text_main,
-        font=("Segoe UI", 9)
+        font=f(9)
     )
 
     # Header bar
@@ -112,19 +166,19 @@ def _setup_theme_styles(style: ttk.Style) -> None:
         "HeaderTitle.TLabel",
         background=header_bg,
         foreground=header_fg,
-        font=("Segoe UI", 13, "bold")
+        font=f(13, "bold")
     )
     style.configure(
         "HeaderSubtitle.TLabel",
         background=header_bg,
         foreground=header_sub,
-        font=("Segoe UI", 9)
+        font=f(9)
     )
     style.configure(
         "HeaderLang.TLabel",
         background=header_bg,
         foreground=header_fg,
-        font=("Segoe UI", 9)
+        font=f(9)
     )
 
     # Badges and hints
@@ -132,43 +186,43 @@ def _setup_theme_styles(style: ttk.Style) -> None:
         "SectionStep.TLabel",
         background="#eff6ff",
         foreground="#1d4ed8",
-        font=("Segoe UI", 9, "bold")
+        font=f(9, "bold")
     )
     style.configure(
         "Hint.TLabel",
         background=card_bg,
         foreground=text_muted,
-        font=("Segoe UI", 8)
+        font=f(8)
     )
     style.configure(
         "Stats.TLabel",
         background=card_bg,
         foreground=text_muted,
-        font=("Segoe UI", 8)
+        font=f(8)
     )
     style.configure(
         "FileBadge.TLabel",
         background="#f0fdf4",
         foreground="#15803d",
-        font=("Segoe UI", 8, "bold")
+        font=f(8, "bold")
     )
     style.configure(
         "Placeholder.TLabel",
         background=card_bg,
         foreground=text_muted,
-        font=("Segoe UI", 10)
+        font=f(10)
     )
 
     # Buttons
     style.configure(
         "TButton",
-        font=("Segoe UI", 9),
+        font=f(9),
         padding=(8, 4)
     )
 
     style.configure(
         "Primary.TButton",
-        font=("Segoe UI", 10, "bold"),
+        font=f(10, "bold"),
         background="#2563eb",
         foreground="#ffffff",
         padding=(14, 6),
@@ -186,7 +240,7 @@ def _setup_theme_styles(style: ttk.Style) -> None:
 
     style.configure(
         "Browse.TButton",
-        font=("Segoe UI", 9, "bold"),
+        font=f(9, "bold"),
         background="#0ea5e9",
         foreground="#ffffff",
         padding=(8, 4),
@@ -202,7 +256,7 @@ def _setup_theme_styles(style: ttk.Style) -> None:
 
     style.configure(
         "Success.TButton",
-        font=("Segoe UI", 9, "bold"),
+        font=f(9, "bold"),
         background="#10b981",
         foreground="#ffffff",
         padding=(10, 4),
@@ -218,7 +272,7 @@ def _setup_theme_styles(style: ttk.Style) -> None:
 
     style.configure(
         "Indigo.TButton",
-        font=("Segoe UI", 9, "bold"),
+        font=f(9, "bold"),
         background="#6366f1",
         foreground="#ffffff",
         padding=(10, 4),
@@ -234,7 +288,7 @@ def _setup_theme_styles(style: ttk.Style) -> None:
 
     style.configure(
         "Danger.TButton",
-        font=("Segoe UI", 9, "bold"),
+        font=f(9, "bold"),
         background="#ef4444",
         foreground="#ffffff",
         padding=(8, 4),
@@ -265,7 +319,7 @@ def _setup_theme_styles(style: ttk.Style) -> None:
         "Status.TLabel",
         background="#f8fafc",
         foreground=text_main,
-        font=("Segoe UI", 9)
+        font=f(9)
     )
 
 
@@ -283,9 +337,13 @@ class OCRAppGUI:
         self.root.configure(bg="#f1f5f9")
 
         self.preview_zoom = 1.0
+        self.ui_scale = 1.0
+        self.ui_font = _pick_ui_font(self.root)
+        self.mono_font = _pick_mono_font(self.root)
+        self._last_accuracy_comparison: AccuracyComparisonReport | None = None
 
         self.style = ttk.Style(self.root)
-        _setup_theme_styles(self.style)
+        _setup_theme_styles(self.style, self.ui_font, self.ui_scale)
 
         # Initialize OCR engines
         self.engines = {
@@ -389,6 +447,26 @@ class OCRAppGUI:
         self.lang_combo.bind(
             "<<ComboboxSelected>>",
             self._on_language_changed
+        )
+
+        self.lbl_ui_scale = ttk.Label(
+            lang_frame,
+            text=language("ui_scale_label"),
+            style="HeaderLang.TLabel"
+        )
+        self.lbl_ui_scale.pack(side=tk.LEFT, padx=(14, 6))
+
+        self.scale_combo = ttk.Combobox(
+            lang_frame,
+            values=["80%", "90%", "100%", "110%", "120%", "130%", "150%"],
+            state="readonly",
+            width=6
+        )
+        self.scale_combo.set("100%")
+        self.scale_combo.pack(side=tk.LEFT)
+        self.scale_combo.bind(
+            "<<ComboboxSelected>>",
+            self._on_ui_scale_changed
         )
 
         # -----------------------------------------------------
@@ -571,7 +649,7 @@ class OCRAppGUI:
 
         self.btn_test = ttk.Button(
             action_box,
-            text="📊  Test accuracy",
+            text=f"📊  {language('accuracy_test_button')}",
             command=self._run_accuracy_test
         )
         self.btn_test.pack(
@@ -720,7 +798,7 @@ class OCRAppGUI:
             150,
             text=language("no_image_label"),
             fill="#64748b",
-            font=("Segoe UI", 10),
+            font=(self.ui_font, _scaled_size(10, self.ui_scale)),
             width=300
         )
 
@@ -798,7 +876,7 @@ class OCRAppGUI:
 
         # OCR result tab
         self.ocr_tab = ttk.Frame(self.results_notebook, style="Card.TFrame")
-        self.results_notebook.add(self.ocr_tab, text="Wynik OCR")
+        self.results_notebook.add(self.ocr_tab, text=language("ocr_result_tab"))
 
         text_area_box = ttk.Frame(self.ocr_tab, style="Card.TFrame")
         text_area_box.pack(fill=tk.BOTH, expand=True)
@@ -806,7 +884,7 @@ class OCRAppGUI:
         self.text_result = tk.Text(
             text_area_box,
             wrap=tk.WORD,
-            font=("Consolas", 10),
+            font=(self.mono_font, _scaled_size(10, self.ui_scale)),
             bg="#ffffff",
             fg="#0f172a",
             relief="solid",
@@ -829,7 +907,33 @@ class OCRAppGUI:
 
         # Accuracy report tab
         self.accuracy_tab = ttk.Frame(self.results_notebook, style="Card.TFrame")
-        self.results_notebook.add(self.accuracy_tab, text="Test dokładności")
+        self.results_notebook.add(self.accuracy_tab, text=language("accuracy_test_tab"))
+
+        # Expected text (ground truth) input for evaluating the selected image
+        expected_frame = ttk.Frame(self.accuracy_tab, style="Card.TFrame")
+        expected_frame.pack(fill=tk.X, padx=4, pady=(4, 2))
+
+        self.lbl_expected_text = ttk.Label(
+            expected_frame,
+            text=language("expected_text_label"),
+            style="Card.TLabel"
+        )
+        self.lbl_expected_text.pack(anchor=tk.W, pady=(0, 2))
+
+        self.expected_text_input = tk.Text(
+            expected_frame,
+            height=3,
+            wrap=tk.WORD,
+            font=(self.mono_font, _scaled_size(10, self.ui_scale)),
+            bg="#f8fafc",
+            fg="#0f172a",
+            relief="solid",
+            bd=1,
+            padx=8,
+            pady=6,
+            undo=True
+        )
+        self.expected_text_input.pack(fill=tk.X)
 
         # Chart area
         self.accuracy_chart = tk.Canvas(
@@ -853,7 +957,7 @@ class OCRAppGUI:
         self.accuracy_result = tk.Text(
             accuracy_box,
             wrap=tk.NONE,
-            font=("Consolas", 10),
+            font=(self.mono_font, _scaled_size(10, self.ui_scale)),
             bg="#ffffff",
             fg="#0f172a",
             relief="solid",
@@ -862,7 +966,6 @@ class OCRAppGUI:
             pady=10,
             state=tk.NORMAL
         )
-        self.accuracy_result.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
 
         accuracy_scroll_y = ttk.Scrollbar(
             accuracy_box,
@@ -878,6 +981,8 @@ class OCRAppGUI:
         )
         accuracy_scroll_x.pack(side=tk.BOTTOM, fill=tk.X)
 
+        self.accuracy_result.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+
         self.accuracy_result.configure(
             yscrollcommand=accuracy_scroll_y.set,
             xscrollcommand=accuracy_scroll_x.set
@@ -885,7 +990,7 @@ class OCRAppGUI:
 
         self.accuracy_result.insert(
             tk.END,
-            "Raport dokładności OCR pojawi się tutaj po uruchomieniu testu."
+            language("accuracy_placeholder")
         )
 
         self._update_text_stats()
@@ -1113,6 +1218,7 @@ class OCRAppGUI:
         self.lbl_title.config(text=language("app_title"))
         self.lbl_subtitle.config(text=language("app_subtitle"))
         self.lbl_language.config(text=language("language_label"))
+        self.lbl_ui_scale.config(text=language("ui_scale_label"))
 
         self.control_frame.config(
             text=language("config_frame_title")
@@ -1130,6 +1236,9 @@ class OCRAppGUI:
         self.btn_run.config(
             text=f"▶  {language('run_button')}"
         )
+        self.btn_test.config(
+            text=f"📊  {language('accuracy_test_button')}"
+        )
         self.btn_clear.config(
             text=language("clear_button")
         )
@@ -1146,6 +1255,20 @@ class OCRAppGUI:
         self.text_frame.config(
             text=language("result_frame_title")
         )
+        self.results_notebook.tab(
+            self.ocr_tab,
+            text=language("ocr_result_tab")
+        )
+        self.results_notebook.tab(
+            self.accuracy_tab,
+            text=language("accuracy_test_tab")
+        )
+        self.lbl_expected_text.config(
+            text=language("expected_text_label")
+        )
+
+        if self._last_accuracy_comparison is not None:
+            self._render_accuracy_chart(self._last_accuracy_comparison)
 
         if not self.selected_image_path:
             self.preview_canvas.itemconfigure(
@@ -1158,6 +1281,30 @@ class OCRAppGUI:
         self._update_engine_hint()
         self._update_text_stats()
         self._update_image_meta()
+
+    def _on_ui_scale_changed(self, _event=None) -> None:
+        """Handles dynamic UI scale / zoom changes (e.g. 80%, 100%, 120%)."""
+        raw = self.scale_combo.get().replace("%", "").strip()
+        try:
+            self.ui_scale = max(0.7, min(1.6, int(raw) / 100.0))
+        except ValueError:
+            self.ui_scale = 1.0
+        self._apply_ui_scale()
+
+    def _apply_ui_scale(self) -> None:
+        """Re-applies fonts and chart layout for the current ui_scale."""
+        _setup_theme_styles(self.style, self.ui_font, self.ui_scale)
+        mono_sz = _scaled_size(10, self.ui_scale)
+        ui_sz = _scaled_size(10, self.ui_scale)
+        self.text_result.configure(font=(self.mono_font, mono_sz))
+        self.accuracy_result.configure(font=(self.mono_font, mono_sz))
+        self.expected_text_input.configure(font=(self.mono_font, mono_sz))
+        self.preview_canvas.itemconfigure(
+            self.image_canvas_placeholder,
+            font=(self.ui_font, ui_sz)
+        )
+        if self._last_accuracy_comparison is not None:
+            self._render_accuracy_chart(self._last_accuracy_comparison)
 
         self.lbl_status.config(
             text=f"● {language('status_ready')}"
@@ -1258,13 +1405,23 @@ class OCRAppGUI:
             else:
                 self.preview_canvas.itemconfigure(
                     self.image_canvas_placeholder,
-                    text=f"Selected: {path.name}",
+                    text=f"{language('selected_file_label')} {path.name}",
                     state=tk.NORMAL
                 )
 
             self.lbl_status.config(
                 text=f"● {language('status_loaded', filename=path.name)}"
             )
+            sidecar_txt = path.with_suffix(".txt")
+            self.expected_text_input.delete("1.0", tk.END)
+            if sidecar_txt.is_file():
+                try:
+                    self.expected_text_input.insert(
+                        "1.0",
+                        sidecar_txt.read_text(encoding="utf-8").strip()
+                    )
+                except Exception:
+                    pass
 
         except Exception as e:
             messagebox.showerror(
@@ -1301,35 +1458,50 @@ class OCRAppGUI:
 
     def _render_accuracy_chart(self, comparison: AccuracyComparisonReport) -> None:
         """Draws accuracy and error comparison charts."""
+        self._last_accuracy_comparison = comparison
         canvas = self.accuracy_chart
         canvas.delete("all")
 
         reports = list(comparison.reports.values())
+        scale = self.ui_scale
+        title_font = (self.ui_font, _scaled_size(10, scale), "bold")
+        label_font_tuple = (self.ui_font, _scaled_size(9, scale))
+        value_font_tuple = (self.ui_font, _scaled_size(9, scale), "bold")
 
         if not reports:
             canvas.create_text(
                 20, 20,
                 anchor=tk.NW,
-                text="No accuracy results available.",
+                text=language("accuracy_no_results"),
                 fill="#64748b",
-                font=("Segoe UI", 10)
+                font=(self.ui_font, _scaled_size(10, scale))
             )
             return
 
-        width = max(canvas.winfo_width(), 600)
-        row_height = 28
-        group_height = 35 + len(reports) * row_height
-        canvas_height = 15 + 3 * group_height + 15
+        label_font_obj = tkfont.Font(root=self.root, font=label_font_tuple)
+        max_name_w = max(
+            label_font_obj.measure(r.algorithm_name) for r in reports
+        )
+        label_width = max(int(190 * scale), max_name_w + int(28 * scale))
+        value_width = int(85 * scale)
+
+        width = max(canvas.winfo_width(), label_width + value_width + int(180 * scale))
+        row_height = int(32 * scale)
+        title_gap = int(28 * scale)
+        group_gap = int(16 * scale)
+        bar_height = int(16 * scale)
+        group_height = title_gap + len(reports) * row_height + group_gap
+        canvas_height = int(16 * scale) + 3 * group_height + int(12 * scale)
 
         canvas.configure(height=canvas_height, scrollregion=(0, 0, width, canvas_height))
 
         groups = [
-            ("Accuracy (%)", "overall_accuracy_percent", 100.0, "#2563eb", "%"),
-            ("Absolute error (characters)", "absolute_error", None, "#ef4444", ""),
-            ("Relative error (%)", "relative_error_percent", 100.0, "#f59e0b", "%"),
+            (language("accuracy_chart_accuracy"), "overall_accuracy_percent", 100.0, "#2563eb", "%"),
+            (language("accuracy_chart_abs_error"), "absolute_error", None, "#ef4444", ""),
+            (language("accuracy_chart_rel_error"), "relative_error_percent", 100.0, "#f59e0b", "%"),
         ]
 
-        y = 12
+        y = int(14 * scale)
 
         for title, attribute, fixed_max, color, suffix in groups:
             values = [getattr(report, attribute) for report in reports]
@@ -1340,30 +1512,29 @@ class OCRAppGUI:
                 anchor=tk.NW,
                 text=title,
                 fill="#0f172a",
-                font=("Segoe UI", 10, "bold")
+                font=title_font
             )
 
-            y += 24
+            y += title_gap
 
-            label_width = 170
-            value_width = 75
             bar_start = label_width
-            bar_width = max(100, width - label_width - value_width - 30)
+            bar_width = max(100, width - label_width - value_width - int(30 * scale))
 
             for report, value in zip(reports, values):
+                mid_y = y + bar_height // 2
                 canvas.create_text(
-                    12, y + 8,
+                    12, mid_y,
                     anchor=tk.W,
                     text=report.algorithm_name,
                     fill="#334155",
-                    font=("Segoe UI", 9)
+                    font=label_font_tuple
                 )
 
                 canvas.create_rectangle(
                     bar_start,
                     y,
                     bar_start + bar_width,
-                    y + 16,
+                    y + bar_height,
                     fill="#e2e8f0",
                     outline=""
                 )
@@ -1374,7 +1545,7 @@ class OCRAppGUI:
                     bar_start,
                     y,
                     bar_start + filled_width,
-                    y + 16,
+                    y + bar_height,
                     fill=color,
                     outline=""
                 )
@@ -1382,17 +1553,17 @@ class OCRAppGUI:
                 value_text = f"{value:.2f}{suffix}" if suffix else f"{int(value)}"
 
                 canvas.create_text(
-                    bar_start + bar_width + 8,
-                    y + 8,
+                    bar_start + bar_width + 10,
+                    mid_y,
                     anchor=tk.W,
                     text=value_text,
                     fill="#0f172a",
-                    font=("Segoe UI", 9, "bold")
+                    font=value_font_tuple
                 )
 
                 y += row_height
 
-            y += 10
+            y += group_gap
 
     def _update_text_stats(self, _event=None) -> None:
         """Calculates and updates character, word, and line count."""
@@ -1534,19 +1705,28 @@ class OCRAppGUI:
 
         active_engines = []
 
-        for key in ("template_matching", "hog_knn"):
+        for key in ("template_matching", "hog_knn", "tf_model"):
             engine = self.engines[key]
 
             if key == "template_matching" and engine.templates:
                 active_engines.append(engine)
 
-            elif key == "hog_knn" and engine.is_ready:
+            elif key in ("hog_knn", "tf_model") and getattr(engine, "is_ready", False):
                 active_engines.append(engine)
 
         if not active_engines:
             messagebox.showwarning(
-                "Accuracy test",
-                "No OCR engines are ready for accuracy evaluation."
+                language("accuracy_test_tab"),
+                language("accuracy_no_results")
+            )
+            return
+
+        expected_text = self.expected_text_input.get("1.0", tk.END).strip()
+        if self.selected_image_path is not None and not expected_text:
+            self.results_notebook.select(self.accuracy_tab)
+            messagebox.showwarning(
+                language("accuracy_test_tab"),
+                language("warning_no_expected_text")
             )
             return
 
@@ -1563,7 +1743,7 @@ class OCRAppGUI:
         self.btn_clear.config(state=tk.DISABLED)
 
         self.lbl_status.config(
-            text="⏳ Running character accuracy tests..."
+            text=f"⏳ {language('status_accuracy_running')}"
         )
 
         self.progress_bar.pack(
@@ -1574,10 +1754,17 @@ class OCRAppGUI:
 
         def worker() -> None:
             try:
-                comparison = self.evaluator.evaluate_all(
-                    engines=active_engines,
-                    samples_per_char=2
-                )
+                if self.selected_image_path is not None:
+                    comparison = self.evaluator.evaluate_image(
+                        engines=active_engines,
+                        image_path=self.selected_image_path,
+                        expected_text=expected_text,
+                    )
+                else:
+                    comparison = self.evaluator.evaluate_all(
+                        engines=active_engines,
+                        samples_per_char=2
+                    )
 
                 self._ocr_queue.put(
                     ("accuracy_success", comparison, 0.0)
@@ -1644,11 +1831,11 @@ class OCRAppGUI:
 
                 self.results_notebook.select(self.accuracy_tab)
 
-                self.lbl_status.config(text="✓ Accuracy tests completed")
+                self.lbl_status.config(text=f"✓ {language('status_accuracy_done')}")
 
             elif status == "accuracy_error":
                 self.lbl_status.config(
-                    text="✗ Accuracy test failed"
+                    text=f"✗ {language('status_accuracy_failed')}"
                 )
 
                 messagebox.showerror(
