@@ -116,6 +116,7 @@ class TestHogKnnOCR(unittest.TestCase):
             out = train_hog_knn(
                 output_model=temp_model_path,
                 n_neighbors=1,
+                max_dataset_samples=200,
                 test_sample=None,
             )
             self.assertEqual(out, temp_model_path)

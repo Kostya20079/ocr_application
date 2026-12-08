@@ -40,44 +40,32 @@ class ImagePreprocessor:
         gray = ImagePreprocessor.to_grayscale(image)
 
         # Calculate histogram
-        his = np.bincount(gray.ravel(), minlength=256)
+        his = np.bincount(gray.ravel(), minlength=256).astype(np.float64)
+        pixel_number = float(gray.size)
+        if pixel_number == 0:
+            return np.zeros_like(gray)
 
-        pixel_number = gray.size
-        mean_weight = 1.0 / pixel_number
+        intensity_arr = np.arange(256, dtype=np.float64)
+        pcb = np.cumsum(his[:-1])
+        pcf = pixel_number - pcb
+        valid = (pcb > 0) & (pcf > 0)
 
-        intensity_arr = np.arange(256)
+        if not np.any(valid):
+            return np.zeros_like(gray)
 
-        final_thresh = 0
-        final_value = -1
+        cum_mean = np.cumsum(intensity_arr[:-1] * his[:-1])
+        total_mean = cum_mean[-1] + 255.0 * his[255]
 
-        # Test every possible threshold
-        for t in range(255):
+        mub = np.zeros(255, dtype=np.float64)
+        muf = np.zeros(255, dtype=np.float64)
+        mub[valid] = cum_mean[valid] / pcb[valid]
+        muf[valid] = (total_mean - cum_mean[valid]) / pcf[valid]
 
-            # Background
-            pcb = np.sum(his[:t + 1])
-
-            # Foreground
-            pcf = np.sum(his[t + 1:])
-
-            # Avoid division by zero
-            if pcb == 0 or pcf == 0:
-                continue
-
-            # Class probabilities
-            Wb = pcb * mean_weight
-            Wf = pcf * mean_weight
-
-            # Class means
-            mub = np.sum(intensity_arr[:t + 1] * his[:t + 1]) / pcb
-
-            muf = np.sum(intensity_arr[t + 1:] * his[t + 1:]) / pcf
-
-            # Between-class variance
-            value = Wb * Wf * (mub - muf) ** 2
-
-            if value > final_value:
-                final_thresh = t
-                final_value = value
+        wb = pcb / pixel_number
+        wf = pcf / pixel_number
+        variances = wb * wf * (mub - muf) ** 2
+        variances[~valid] = -1.0
+        final_thresh = int(np.argmax(variances))
 
         # Apply threshold
         final_img = np.zeros_like(gray)
@@ -406,7 +394,7 @@ class ImagePreprocessor:
     @staticmethod
     def segment_characters_and_spaces(
         binary_line: np.ndarray,
-        space_ratio_threshold: float = 0.5,
+        space_ratio_threshold: float = 0.30,
         min_char_width: int = 1,
         min_char_height: int = 2,
         min_aspect_ratio_for_thin: float = 2.0,
@@ -472,7 +460,8 @@ class ImagePreprocessor:
         split_comps: list[dict[str, Any]] = []
 
         def split_component(c: dict[str, Any]) -> list[dict[str, Any]]:
-            is_wide_cap = (c["h"] >= med_h * 1.25 and c["w"] >= med_w * 1.35)
+            aspect = c["w"] / max(1, c["h"])
+            is_wide_cap = (c["h"] >= med_h * 1.25 and c["w"] >= med_w * 1.75 and aspect >= 1.25)
             is_very_wide = (c["w"] >= med_w * 2.2 and c["w"] >= 20)
             if not (is_wide_cap or is_very_wide):
                 return [c]
@@ -507,6 +496,16 @@ class ImagePreprocessor:
             min_char_extent = max(5, int(med_w * 0.35))
             if valley_idx < min_char_extent or (c["w"] - valley_idx) < min_char_extent:
                 return [c]
+
+            # Never split through a closed loop (e.g. 'O', 'D', 'Q', '0')
+            if min_val >= 2 and c["h"] >= 6:
+                vx0 = max(0, valley_idx - 1)
+                vx1 = min(c["w"], valley_idx + 2)
+                top_band = c["mask"][:max(1, c["h"] // 3), vx0:vx1]
+                mid_band = c["mask"][max(1, c["h"] // 3):max(2, (2 * c["h"]) // 3), vx0:vx1]
+                bot_band = c["mask"][max(2, (2 * c["h"]) // 3):, vx0:vx1]
+                if np.any(top_band > 0) and np.any(bot_band > 0) and not np.any(mid_band > 0):
+                    return [c]
 
             m1 = c["mask"][:, :valley_idx]
             m2 = c["mask"][:, valley_idx:]
@@ -566,10 +565,21 @@ class ImagePreprocessor:
                     and (horiz_dist <= max(6, int(med_w * 0.4)) or overlap > 0)
                 )
                 is_dot_below = (
-                    c1["h"] <= max(7, int(line_h * 0.2)) and c1["w"] <= max(8, int(med_w * 0.6))
-                    and c1["y"] < c2["y"]
-                    and (c2["y"] - (c1["y"] + c1["h"])) <= max(10, int(line_h * 0.25))
-                    and (horiz_dist <= max(6, int(med_w * 0.4)) or overlap > 0)
+                    c2["h"] <= max(7, int(line_h * 0.22)) and c2["w"] <= max(8, int(med_w * 0.65))
+                    and c1["h"] >= max(8, int(line_h * 0.35))
+                    and c2["y"] > c1["y"]
+                    and (c2["y"] - (c1["y"] + c1["h"])) <= max(10, int(line_h * 0.30))
+                    and (horiz_dist <= max(6, int(med_w * 0.5)) or overlap > 0)
+                )
+                # '=' equals sign (two stacked horizontal bars)
+                top_c, bot_c = (c1, c2) if c1["y"] <= c2["y"] else (c2, c1)
+                v_gap = bot_c["y"] - (top_c["y"] + top_c["h"])
+                is_equals = (
+                    c1["w"] >= max(5, int(med_w * 0.5)) and c2["w"] >= max(5, int(med_w * 0.5))
+                    and c1["h"] <= max(5, int(line_h * 0.22)) and c2["h"] <= max(5, int(line_h * 0.22))
+                    and abs(c1["x"] - c2["x"]) <= max(4, int(med_w * 0.35))
+                    and abs(c1["w"] - c2["w"]) <= max(5, int(med_w * 0.4))
+                    and 1 <= v_gap <= max(8, int(line_h * 0.35))
                 )
                 # ':' colon or ';' semicolon
                 is_colon = (
@@ -586,7 +596,7 @@ class ImagePreprocessor:
                     and abs(c1["y"] - c2["y"]) <= max(6, int(line_h * 0.15))
                 )
 
-                if is_dot_above or is_dot_below or is_colon or is_twin_quotes:
+                if is_dot_above or is_dot_below or is_colon or is_twin_quotes or is_equals:
                     found_partner = j
                     break
 
@@ -605,12 +615,59 @@ class ImagePreprocessor:
                     "x": min_x,
                 })
             else:
-                used.add(i)
-                merged_glyphs.append({
-                    "bbox": (int(c1["x"]), int(c1["y"]), int(c1["w"]), int(c1["h"])),
-                    "crop": c1["mask"],
-                    "x": c1["x"],
-                })
+                # Check 3-component '%' sign: upper-left small loop + middle slash + lower-right small loop
+                is_pct_left = (
+                    c1["h"] <= max(9, int(line_h * 0.48))
+                    and c1["w"] <= max(9, int(med_w * 0.85))
+                    and c1["y"] <= int(line_h * 0.30)
+                )
+                pct_mid = None
+                pct_right = None
+                if is_pct_left:
+                    for j, c_mid in enumerate(split_comps):
+                        if j == i or j in used:
+                            continue
+                        if (
+                            c_mid["h"] >= int(line_h * 0.50)
+                            and c_mid["x"] >= c1["x"] - 2
+                            and c_mid["x"] <= c1["x"] + c1["w"] + max(4, int(med_w * 0.4))
+                        ):
+                            for k, c_r in enumerate(split_comps):
+                                if k in (i, j) or k in used:
+                                    continue
+                                if (
+                                    c_r["h"] <= max(9, int(line_h * 0.48))
+                                    and c_r["w"] <= max(9, int(med_w * 0.85))
+                                    and (c_r["y"] + c_r["h"]) >= int(line_h * 0.65)
+                                    and c_r["x"] >= c_mid["x"]
+                                    and c_r["x"] <= c_mid["x"] + c_mid["w"] + max(4, int(med_w * 0.4))
+                                ):
+                                    pct_mid = j
+                                    pct_right = k
+                                    break
+                        if pct_mid is not None:
+                            break
+
+                if pct_mid is not None and pct_right is not None:
+                    c_mid = split_comps[pct_mid]
+                    c_r = split_comps[pct_right]
+                    used.update((i, pct_mid, pct_right))
+                    min_x = min(c1["x"], c_mid["x"], c_r["x"])
+                    min_y = min(c1["y"], c_mid["y"], c_r["y"])
+                    max_x = max(c1["x"] + c1["w"], c_mid["x"] + c_mid["w"], c_r["x"] + c_r["w"])
+                    max_y = max(c1["y"] + c1["h"], c_mid["y"] + c_mid["h"], c_r["y"] + c_r["h"])
+                    merged_glyphs.append({
+                        "bbox": (int(min_x), int(min_y), int(max_x - min_x), int(max_y - min_y)),
+                        "crop": line_mask[min_y:max_y, min_x:max_x],
+                        "x": min_x,
+                    })
+                else:
+                    used.add(i)
+                    merged_glyphs.append({
+                        "bbox": (int(c1["x"]), int(c1["y"]), int(c1["w"]), int(c1["h"])),
+                        "crop": c1["mask"],
+                        "x": c1["x"],
+                    })
 
         # Sort final characters strictly in reading order
         merged_glyphs.sort(key=lambda g: g["x"])
@@ -627,9 +684,8 @@ class ImagePreprocessor:
         median_gap = float(np.median(pos_gaps)) if pos_gaps else 1.0
 
         space_threshold = max(
-            median_char_width * space_ratio_threshold,
-            median_gap * 2.2,
-            5.0,
+            4.0,
+            min(median_char_width * space_ratio_threshold, max(median_gap * 2.2, 4.0)),
         )
 
         characters: list[dict[str, Any]] = []

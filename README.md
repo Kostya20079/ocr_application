@@ -8,7 +8,7 @@ Desktop application for optical character recognition (OCR) with a graphical use
 
 The application includes / plans 3 independent OCR engines:
 1. **Template Matching** – A classical approach that compares cropped character segments against a set of reference character templates (`data/templates/`).
-2. **HOG + k-NN** – Feature extraction using Histogram of Oriented Gradients (HOG) combined with a k-Nearest Neighbors (k-NN) classifier (trained via `scripts/train_hog_knn.py` and cached at `data/models/hog_knn_model.pkl`).
+2. **HOG + k-NN** – Numba-accelerated Histogram of Oriented Gradients (HOG) feature extraction combined with a distance-weighted k-Nearest Neighbors (k-NN) classifier trained on all `32×32` images in `data/dataset/` plus `data/templates/` (`scripts/train_hog_knn.py`, cached at `data/models/hog_knn_model.pkl`).
 3. **Custom TensorFlow Model + OpenCV** – A custom deep convolutional neural network (CNN) trained in TensorFlow/Keras integrated with OpenCV for document layout analysis, contour detection, and character/line segmentation.
 
 ---
@@ -21,7 +21,8 @@ ocr_application/
 │   ├── samples/                    # Sample images for instant testing
 │   │   ├── text_sample.png         # Light-background text sample
 │   │   └── text_sample1.png        # Dark-background text sample (terminal screenshot)
-│   ├── templates/                  # Character templates for Template Matching engine (git-ignored)
+│   ├── dataset/                    # 32×32 white-on-black character dataset (Kaggle, git-ignored)
+│   ├── templates/                  # Character templates for Template Matching & k-NN (git-ignored)
 │   └── models/                     # Trained model weights (k-NN, TensorFlow/Keras)
 ├── locales/                        # Internationalization / Localization files
 │   ├── pl/messages.json            # Polish translations (Default)
@@ -33,7 +34,9 @@ ocr_application/
 │   │       └── main_window.py      # Main GUI window (image preview, engine selector, language switcher, text copier)
 │   ├── core/
 │   │   ├── base.py                 # BaseOCREngine abstract base class (unified engine interface)
-│   │   └── preprocessor.py         # ImagePreprocessor: grayscale, Otsu binarization, paragraph/line/character segmentation, normalization
+│   │   ├── evaluator.py            # Character & full-image accuracy evaluation and reporting
+│   │   ├── postprocessor.py        # Shared typographic case, o/O/0, punctuation, and context disambiguation
+│   │   └── preprocessor.py         # ImagePreprocessor: vectorized Otsu, layout/character segmentation, normalization
 │   ├── engines/
 │   │   ├── template_matching.py    # Engine 1: Template Matching
 │   │   ├── hog_knn.py              # Engine 2: HOG + k-NN
@@ -44,7 +47,10 @@ ocr_application/
 ├── tests/
 │   ├── test_skeleton.py            # Skeleton / smoke tests
 │   ├── test_image_preprocessor.py  # Unit tests for ImagePreprocessor pipeline
-│   ├── test_character_accuracy.py  # Per-character accuracy benchmark & tests
+│   ├── test_hog_knn.py             # Unit & integration tests for HOG + k-NN engine
+│   ├── test_template_matching.py   # Unit & integration tests for Template Matching engine
+│   ├── test_postprocessor.py       # Unit tests for case, o/O/0, signs, and path evaluation
+│   ├── test_character_accurency.py # Per-character accuracy benchmark & tests
 │   └── visualize_methods.py        # Visual inspection of segmentation pipeline (paragraphs, lines, characters, normalization)
 ├── scripts/
 │   ├── build_exe.py                # Automated build script to compile to a standalone .exe
@@ -119,24 +125,31 @@ python scripts/generate_templates.py --size 32
 *Note: Generated image files in `data/templates/` are excluded from git via `.gitignore` to keep repository size lean. Run this script whenever you need to produce or refresh templates.*
 
 ### Training HOG + k-NN Model
-The HOG + k-NN engine uses pre-trained weights serialized to `data/models/hog_knn_model.pkl`. To train or retrain the classifier using the template dataset:
+The HOG + k-NN engine uses pre-trained weights serialized to `data/models/hog_knn_model.pkl`. By default, training loads **all** available `32×32` images from `data/dataset/` (`389,765` white-on-black uppercase samples) together with `data/templates/` (`6,428` samples across `102` classes including lowercase, digits, and punctuation):
 
 ```bash
-# Train on data/templates and save to data/models/hog_knn_model.pkl:
+# Train on all data/dataset images + data/templates and save to data/models/hog_knn_model.pkl
+# (automatically downloads the Kaggle dataset via kagglehub if data/dataset/ is missing):
 python scripts/train_hog_knn.py
 
-# Optional: customize template directory, destination path, or k neighbors:
-python scripts/train_hog_knn.py --templates-dir data/templates --output-model data/models/hog_knn_model.pkl -k 1
+# Force downloading the latest Kaggle dataset via kagglehub before training:
+python scripts/train_hog_knn.py --download-dataset -k 3
+
+# Optional: customize dataset/template directories, sample cap, destination path, or k neighbors:
+python scripts/train_hog_knn.py --dataset-dir data/dataset --templates-dir data/templates --output-model data/models/hog_knn_model.pkl -k 3
+
+# Optional: cap external dataset samples for fast experimentation:
+python scripts/train_hog_knn.py --max-dataset-samples 10000
 
 # Train with verbose logging:
 python scripts/train_hog_knn.py -v
 ```
 
 The training pipeline automatically:
-1. Validates the templates directory and metadata index (`data/templates/index.json`).
-2. Extracts 324-dimensional HOG feature vectors for each template image.
-3. Fits the k-NN classifier (`k=1`, Euclidean distance).
-4. Executes quality gate verification on sample text (`data/samples/text-sample2.png`).
+1. Validates `data/templates/index.json` and loads `data/dataset/character_font/images.npy` + `labels.npy` (or `data/dataset/Images/` fallback) in memory-mapped chunks.
+2. Binarizes white-on-black `32×32` glyphs to match inference normalization and extracts `324`-dimensional HOG feature vectors in parallel via Numba.
+3. Fits a distance-weighted k-NN classifier (`k=3`, brute-force Euclidean distance for fast BLAS inference in 324D).
+4. Executes quality gate verification on sample text (`data/samples/text-sample1.png`).
 5. Serializes the trained model artifact to `data/models/hog_knn_model.pkl`.
 
 ---

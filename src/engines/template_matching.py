@@ -137,6 +137,12 @@ except ImportError:
     _NUMBA_AVAILABLE = False
 
 from src.core.base import BaseOCREngine
+from src.core.postprocessor import (
+    LineTypography,
+    compute_line_typography,
+    disambiguate_character,
+    disambiguate_line_context,
+)
 from src.core.preprocessor import ImagePreprocessor
 
 
@@ -604,29 +610,26 @@ class TemplateMatchingOCR(BaseOCREngine):
         # Apply typographic height and baseline disambiguation if context is available
         if line_context and original_dim:
             cw, ch = original_dim
-            line_h = int(line_context.get("line_h", 20))
-            med_h = float(line_context.get("med_h", 14.0))
             by = int(line_context.get("by", 0))
-            has_descenders = bool(line_context.get("has_descenders", False))
-
-            is_cap_height = (ch >= med_h * 1.12) or (by <= int(line_h * 0.15) and ch >= int(line_h * 0.85))
-            is_x_height = (ch <= int(med_h * 1.02)) and (by >= int(line_h * 0.18))
-
-            if is_cap_height:
-                if accepted_char in ("o", "s", "c", "v", "w", "z", "x"):
-                    accepted_char = accepted_char.upper()
-                elif accepted_char == "r":
-                    accepted_char = "E"
-                elif accepted_char == "p" and not has_descenders:
-                    accepted_char = "P"
-            elif is_x_height:
-                if accepted_char in ("O", "S", "C", "V", "W", "Z", "X"):
-                    accepted_char = accepted_char.lower()
-                elif accepted_char == "P":
-                    accepted_char = "p"
-
-            if accepted_char in ("'", "’", "`") and ch >= int(med_h * 0.75):
-                accepted_char = "1"
+            typo = line_context.get("typo")
+            if not isinstance(typo, LineTypography):
+                line_h = int(line_context.get("line_h", 20))
+                med_h = float(line_context.get("med_h", 14.0))
+                has_descenders = bool(line_context.get("has_descenders", False))
+                typo = LineTypography(
+                    line_h=max(1, line_h),
+                    x_height=med_h,
+                    cap_height=med_h * 1.3,
+                    mid_h=med_h * 1.12,
+                    has_mixed_case=True,
+                    has_descenders=has_descenders,
+                )
+            accepted_char = disambiguate_character(
+                accepted_char,
+                (0, by, cw, ch),
+                typo,
+                is_word_initial=bool(line_context.get("is_word_initial", False)),
+            )
 
         return accepted_char
 
@@ -690,14 +693,10 @@ class TemplateMatchingOCR(BaseOCREngine):
                 for c, start, end in legacy_chars
             ]
 
-        # Calculate line height statistics
-        char_hs = [c["bbox"][3] for c in char_dicts if c["bbox"][3] >= 5]
-        med_h = float(np.median(char_hs)) if char_hs else float(line_h * 0.7)
+        # Calculate line height statistics and typographic metrics
+        typo = compute_line_typography([c["bbox"] for c in char_dicts], line_h)
         char_ws = [c["bbox"][2] for c in char_dicts if c["bbox"][2] >= 3]
         med_w = float(np.median(char_ws)) if char_ws else 12.0
-
-        # Detect presence of descenders across line
-        has_descenders = any((c["bbox"][1] + c["bbox"][3]) > int(med_h * 1.3) for c in char_dicts)
 
         # Dynamic space threshold based on inter-character gaps
         gaps = [
@@ -718,18 +717,22 @@ class TemplateMatchingOCR(BaseOCREngine):
             crop = char_info["crop"]
             bx, by, bw, bh = char_info["bbox"]
 
+            is_word_initial = prev_end is None
             if prev_end is not None:
                 gap = bx - prev_end
                 if gap >= space_threshold or char_info.get("is_space_before", False):
                     result.append(" ")
+                    is_word_initial = True
 
             char_counter[0] += 1
             normalized = self._normalize_character(crop)
             line_ctx = {
                 "line_h": line_h,
-                "med_h": med_h,
+                "med_h": typo.x_height,
                 "by": by,
-                "has_descenders": has_descenders,
+                "has_descenders": typo.has_descenders,
+                "typo": typo,
+                "is_word_initial": is_word_initial,
             }
 
             recognized = self._match_template(
@@ -742,4 +745,4 @@ class TemplateMatchingOCR(BaseOCREngine):
             result.append(recognized)
             prev_end = bx + bw
 
-        return "".join(result).strip()
+        return disambiguate_line_context("".join(result).strip())

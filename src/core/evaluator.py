@@ -445,10 +445,16 @@ class CharacterAccuracyEvaluator:
         comparison = AccuracyComparisonReport()
         expected = expected_text.strip()
 
+        image_input: Any = image_path
+        if isinstance(image_path, (str, Path)):
+            loaded = cv2.imread(str(image_path))
+            if loaded is not None:
+                image_input = loaded
+
         for engine in engines:
             start = time.perf_counter()
             try:
-                predicted = (engine.recognize(image_path) or "").strip()
+                predicted = (engine.recognize(image_input) or "").strip()
             except Exception:
                 predicted = ""
             elapsed = time.perf_counter() - start
