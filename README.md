@@ -35,6 +35,7 @@ ocr_application/
 │   ├── core/
 │   │   ├── base.py                 # BaseOCREngine abstract base class (unified engine interface)
 │   │   ├── evaluator.py            # Character & full-image accuracy evaluation and reporting
+│   │   ├── ml_statistics.py        # Statistical ML tests (Shapiro-Wilk, McNemar, Wilcoxon, Kappa, MCC, ECE)
 │   │   ├── postprocessor.py        # Shared typographic case, o/O/0, punctuation, and context disambiguation
 │   │   └── preprocessor.py         # ImagePreprocessor: vectorized Otsu, layout/character segmentation, normalization
 │   ├── engines/
@@ -50,12 +51,15 @@ ocr_application/
 │   ├── test_hog_knn.py             # Unit & integration tests for HOG + k-NN engine
 │   ├── test_template_matching.py   # Unit & integration tests for Template Matching engine
 │   ├── test_postprocessor.py       # Unit tests for case, o/O/0, signs, and path evaluation
+│   ├── test_tf_model.py            # Unit & integration tests for TensorFlow CNN pipeline and engine
+│   ├── test_ml_statistics.py       # Statistical ML tests (Shapiro-Wilk, McNemar, Wilcoxon, Chi-square, ECE)
 │   ├── test_character_accurency.py # Per-character accuracy benchmark & tests
 │   └── visualize_methods.py        # Visual inspection of segmentation pipeline (paragraphs, lines, characters, normalization)
 ├── scripts/
 │   ├── build_exe.py                # Automated build script to compile to a standalone .exe
 │   ├── generate_templates.py       # Generates normalized 32×32 character templates for OCR engines
-│   └── train_hog_knn.py            # MLOps pipeline script to train and serialize the HOG + k-NN model
+│   ├── train_hog_knn.py            # MLOps pipeline script to train and serialize the HOG + k-NN model
+│   └── train_tf_model.py           # GPU-ready TensorFlow CNN training pipeline (msharathgowda/ocr-dataset)
 ├── app.py                          # Main application entry point
 ├── OCRApplication.spec             # PyInstaller build specification
 ├── requirements.txt                # Project dependencies
@@ -151,6 +155,32 @@ The training pipeline automatically:
 3. Fits a distance-weighted k-NN classifier (`k=3`, brute-force Euclidean distance for fast BLAS inference in 324D).
 4. Executes quality gate verification on sample text (`data/samples/text-sample1.png`).
 5. Serializes the trained model artifact to `data/models/hog_knn_model.pkl`.
+
+### Training Custom TensorFlow CNN Model (GPU)
+The Custom TensorFlow CNN engine uses a Keras model trained on the Kaggle OCR dataset (`msharathgowda/ocr-dataset`, downloaded automatically via `kagglehub`):
+
+```bash
+# Train on your NVIDIA GPU (enables GPU memory growth and fails fast if no GPU is detected):
+python scripts/train_tf_model.py --require-gpu
+
+# Train on GPU with mixed precision (FP16) for faster Tensor Core training:
+python scripts/train_tf_model.py --require-gpu --mixed-precision
+
+# Optional: customize epochs, batch size, learning rate, or use an already-downloaded dataset directory:
+python scripts/train_tf_model.py --require-gpu --epochs 30 --batch-size 128 --learning-rate 0.001
+python scripts/train_tf_model.py --require-gpu --dataset-dir /path/to/ocr-dataset
+
+# Run the TensorFlow pipeline & ML statistical unit tests (uses temporary synthetic data, no Kaggle download):
+python -m unittest tests/test_tf_model.py tests/test_ml_statistics.py -v
+```
+
+The TensorFlow training pipeline automatically:
+1. Configures physical GPU devices with `set_memory_growth(gpu, True)` (and optional `mixed_float16` policy).
+2. Downloads `msharathgowda/ocr-dataset` via `kagglehub` (unless `--dataset-dir` is provided) and discovers class/split directories.
+3. Normalizes `32×32` grayscale glyphs to white-on-black `[0.0, 1.0]` tensors matching `ImagePreprocessor.normalize_character`.
+4. Trains the custom 3-block CNN with `ModelCheckpoint`, `EarlyStopping`, and `ReduceLROnPlateau`.
+5. Runs post-training statistical validation (`Shapiro-Wilk` normality tests, `Binomial` chance-level test, `Chi-square` class-error uniformity test, Macro F1, Cohen's Kappa, MCC, Log Loss, ECE, and train/val overfitting gap check).
+6. Saves artifacts to `data/models/tf_ocr_model.keras`, `data/models/tf_ocr_classes.json`, and `data/models/tf_ocr_metadata.json`.
 
 ---
 
