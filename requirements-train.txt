@@ -1,0 +1,4 @@
+-r requirements.txt
+tensorflow>=2.16.0
+tf2onnx>=1.16.0
+kagglehub>=0.3.0

@@ -18,6 +18,7 @@ import json
 import logging
 from pathlib import Path
 import sys
+import tempfile
 import time
 from typing import Any
 
@@ -68,6 +69,7 @@ class TrainingConfig:
     mixed_precision: bool = False
     cache_dataset: bool = False
     seed: int = 42
+    export_onnx_only: Path | None = None
 
     def resolved_classes_path(self) -> Path:
         return self.output_classes or self.output_model.with_name("tf_ocr_classes.json")
@@ -394,13 +396,35 @@ def build_ocr_cnn_model(
     return model
 
 
+def export_onnx_model(model: tf.keras.Model, onnx_path: Path) -> Path:
+    """Exports a trained Keras model to ONNX format for lightweight runtime inference."""
+    try:
+        import tf2onnx
+    except ImportError as exc:
+        raise RuntimeError(
+            "tf2onnx is required to export ONNX models. Install training dependencies: pip install -r requirements-train.txt"
+        ) from exc
+
+    onnx_path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        saved_model_dir = Path(tmp_dir) / "saved_model"
+        model.export(str(saved_model_dir))
+        tf2onnx.convert.from_saved_model(
+            str(saved_model_dir),
+            output_path=str(onnx_path),
+            opset=13,
+        )
+    logger.info("Exported ONNX model to %s", onnx_path)
+    return onnx_path
+
+
 def save_training_artifacts(
     model: tf.keras.Model,
     class_names: list[str],
     config: TrainingConfig,
     metadata: dict[str, Any],
 ) -> None:
-    """Persists the trained Keras model, class mapping JSON, and training metadata."""
+    """Persists the trained Keras model, ONNX export, class mapping JSON, and training metadata."""
     classes_path = config.resolved_classes_path()
     metadata_path = config.resolved_metadata_path()
 
@@ -409,6 +433,12 @@ def save_training_artifacts(
     metadata_path.parent.mkdir(parents=True, exist_ok=True)
 
     model.save(config.output_model)
+
+    onnx_path = config.output_model.with_suffix(".onnx")
+    try:
+        export_onnx_model(model, onnx_path)
+    except Exception as exc:
+        logger.warning("Skipping ONNX export (%s): %s", onnx_path, exc)
 
     with open(classes_path, "w", encoding="utf-8") as f:
         json.dump(class_names, f, ensure_ascii=False, indent=2)
@@ -643,6 +673,12 @@ def parse_args(argv: list[str] | None = None) -> TrainingConfig:
         default=42,
         help="Random seed for reproducibility (default: 42).",
     )
+    parser.add_argument(
+        "--export-onnx-only",
+        type=Path,
+        default=None,
+        help="Convert an existing .keras model to .onnx without training.",
+    )
 
     args = parser.parse_args(argv)
     return TrainingConfig(
@@ -659,11 +695,22 @@ def parse_args(argv: list[str] | None = None) -> TrainingConfig:
         mixed_precision=args.mixed_precision,
         cache_dataset=args.cache_dataset,
         seed=args.seed,
+        export_onnx_only=args.export_onnx_only,
     )
 
 
 def main() -> int:
     config = parse_args()
+    if config.export_onnx_only is not None:
+        keras_path = Path(config.export_onnx_only)
+        model = tf.keras.models.load_model(keras_path, compile=False)
+        onnx_path = (
+            config.output_model.with_suffix(".onnx")
+            if config.output_model != DEFAULT_MODEL_PATH
+            else keras_path.with_suffix(".onnx")
+        )
+        export_onnx_model(model, onnx_path)
+        return 0
     train_tf_model(config)
     return 0
 

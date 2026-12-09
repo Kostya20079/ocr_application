@@ -62,7 +62,8 @@ ocr_application/
 │   └── train_tf_model.py           # GPU-ready TensorFlow CNN training pipeline (msharathgowda/ocr-dataset)
 ├── app.py                          # Main application entry point
 ├── OCRApplication.spec             # PyInstaller build specification
-├── requirements.txt                # Project dependencies
+├── requirements.txt                # Runtime & build dependencies (ONNX Runtime, no TensorFlow)
+├── requirements-train.txt          # Training dependencies (TensorFlow, tf2onnx, kagglehub)
 ├── .gitignore
 └── README.md
 ```
@@ -73,11 +74,16 @@ ocr_application/
 
 ### Virtual Environment
 
+`requirements.txt` contains only runtime and build dependencies (using `onnxruntime` instead of TensorFlow to keep installs and builds small). If you also want to train models or download Kaggle datasets, install `requirements-train.txt`.
+
 #### Linux / macOS
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
+
+# Optional (only needed for model training / ONNX export):
+pip install -r requirements-train.txt
 ```
 
 #### Windows
@@ -85,6 +91,9 @@ pip install -r requirements.txt
 py -m venv .venv
 .venv\Scripts\activate.bat
 pip install -r requirements.txt
+
+REM Optional (only needed for model training / ONNX export):
+pip install -r requirements-train.txt
 ```
 
 ### Running the Application
@@ -170,6 +179,9 @@ python scripts/train_tf_model.py --require-gpu --mixed-precision
 python scripts/train_tf_model.py --epochs 1 --batch-size 128 --learning-rate 0.001
 python scripts/train_tf_model.py --require-gpu --dataset-dir /path/to/ocr-dataset
 
+# Export an already-trained .keras model to .onnx without re-training:
+python scripts/train_tf_model.py --export-onnx-only data/models/tf_ocr_model.keras
+
 # Run the TensorFlow pipeline & ML statistical unit tests (uses temporary synthetic data, no Kaggle download):
 python -m unittest tests/test_tf_model.py tests/test_ml_statistics.py -v
 ```
@@ -180,17 +192,34 @@ The TensorFlow training pipeline automatically:
 3. Normalizes `32×32` grayscale glyphs to white-on-black `[0.0, 1.0]` tensors matching `ImagePreprocessor.normalize_character`.
 4. Trains the custom 3-block CNN with `ModelCheckpoint`, `EarlyStopping`, and `ReduceLROnPlateau`.
 5. Runs post-training statistical validation (`Shapiro-Wilk` normality tests, `Binomial` chance-level test, `Chi-square` class-error uniformity test, Macro F1, Cohen's Kappa, MCC, Log Loss, ECE, and train/val overfitting gap check).
-6. Saves artifacts to `data/models/tf_ocr_model.keras`, `data/models/tf_ocr_classes.json`, and `data/models/tf_ocr_metadata.json`.
+6. Saves artifacts to `data/models/tf_ocr_model.keras`, exports `data/models/tf_ocr_model.onnx` (for lightweight runtime inference), and writes `data/models/tf_ocr_classes.json` and `data/models/tf_ocr_metadata.json`.
 
 ---
 
 ## Building Standalone Executable (.exe)
 
-Before building for the first time, make sure you have activated your virtual environment, installed dependencies, generated templates (`python scripts/generate_templates.py --size 32`), and trained the HOG + k-NN model (`python scripts/train_hog_knn.py`).
+To keep the `dist/` bundle small, build from a **clean virtual environment** that has only `requirements.txt` installed (without `tensorflow`, `tf2onnx`, or `kagglehub`). [OCRApplication.spec](file:///home/kost/Projects/ocr_application/OCRApplication.spec) automatically excludes training/test packages, `data/dataset/`, and `.keras`/`.h5` checkpoints, bundling only `locales/`, `data/samples/`, `data/templates/`, and runtime model files (`hog_knn_model.pkl`, `tf_ocr_model.onnx`, `tf_ocr_classes.json`).
 
-You can compile the application into a standalone executable (or binary on Linux/macOS) using the provided build script:
+Before building for the first time, make sure you have:
+1. Generated templates (`python scripts/generate_templates.py --size 32`).
+2. Trained the HOG + k-NN model (`python scripts/train_hog_knn.py`).
+3. Trained or exported the ONNX CNN model (`data/models/tf_ocr_model.onnx` via `python scripts/train_tf_model.py --export-onnx-only data/models/tf_ocr_model.keras`).
 
+Then create/activate a clean build environment and run [scripts/build_exe.py](file:///home/kost/Projects/ocr_application/scripts/build_exe.py):
+
+#### Linux / macOS
 ```bash
+python3 -m venv .venv-build
+source .venv-build/bin/activate
+pip install -r requirements.txt
+python scripts/build_exe.py
+```
+
+#### Windows
+```cmd
+py -m venv .venv-build
+.venv-build\Scripts\activate.bat
+pip install -r requirements.txt
 python scripts/build_exe.py
 ```
 

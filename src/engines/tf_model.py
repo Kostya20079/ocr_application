@@ -22,10 +22,11 @@ logger = logging.getLogger(__name__)
 
 
 class TensorFlowOCR(BaseOCREngine):
-    """OCR engine based on a custom neural network model (TensorFlow/Keras) and OpenCV."""
+    """OCR engine based on a custom CNN model (ONNX Runtime inference, optional Keras fallback) and OpenCV."""
 
     DEFAULT_NORMALIZED_SIZE: tuple[int, int] = (32, 32)
-    DEFAULT_MODEL_RELATIVE_PATH: str = "data/models/tf_ocr_model.keras"
+    DEFAULT_MODEL_RELATIVE_PATH: str = "data/models/tf_ocr_model.onnx"
+    FALLBACK_KERAS_RELATIVE_PATH: str = "data/models/tf_ocr_model.keras"
     DEFAULT_CLASSES_FILENAME: str = "tf_ocr_classes.json"
 
     def __init__(
@@ -33,11 +34,11 @@ class TensorFlowOCR(BaseOCREngine):
         model_path: Path | str | None = None,
         classes_path: Path | str | None = None,
     ) -> None:
-        """Initializes the TensorFlow CNN OCR Engine.
+        """Initializes the CNN OCR Engine.
 
         Args:
-            model_path: Optional path to a saved Keras `.keras` model artifact.
-                Defaults to `data/models/tf_ocr_model.keras`.
+            model_path: Optional path to a saved `.onnx` (preferred) or `.keras` model artifact.
+                Defaults to `data/models/tf_ocr_model.onnx` (falling back to `.keras` if present).
             classes_path: Optional path to the JSON file storing ordered class labels.
                 Defaults to `tf_ocr_classes.json` alongside `model_path`.
         """
@@ -46,6 +47,9 @@ class TensorFlowOCR(BaseOCREngine):
         self.classes_path = Path(classes_path) if classes_path else None
 
         self.model: Any = None
+        self._session: Any = None
+        self._input_name: str | None = None
+        self._backend: str | None = None
         self.class_names: list[str] = []
         self.is_trained: bool = False
 
@@ -53,8 +57,9 @@ class TensorFlowOCR(BaseOCREngine):
 
     @property
     def is_ready(self) -> bool:
-        """Returns True if the Keras model and class mapping are loaded and ready for inference."""
-        return self.is_trained and self.model is not None and len(self.class_names) > 0
+        """Returns True if the model and class mapping are loaded and ready for inference."""
+        has_model = self._session is not None or self.model is not None
+        return self.is_trained and has_model and len(self.class_names) > 0
 
     def _initialize_model(self) -> None:
         """Loads the model from `model_path` or the default artifact location if present."""
@@ -64,37 +69,39 @@ class TensorFlowOCR(BaseOCREngine):
                     self.load(self.model_path, self.classes_path)
                     return
                 except Exception as exc:
-                    logger.warning("Failed to load TensorFlow model from %s: %s.", self.model_path, exc)
+                    logger.warning("Failed to load CNN model from %s: %s.", self.model_path, exc)
             else:
-                logger.info("Configured TensorFlow model not found at %s.", self.model_path)
+                logger.info("Configured CNN model not found at %s.", self.model_path)
             return
 
-        default_model = get_resource_path(self.DEFAULT_MODEL_RELATIVE_PATH)
-        if default_model.exists():
-            try:
-                self.load(default_model, self.classes_path)
-            except Exception as exc:
-                logger.warning("Failed to load default TensorFlow model from %s: %s.", default_model, exc)
-        else:
-            logger.info(
-                "No pre-trained TensorFlow model found at %s. Run scripts/train_tf_model.py to train.",
-                default_model,
-            )
+        for rel_path in (self.DEFAULT_MODEL_RELATIVE_PATH, self.FALLBACK_KERAS_RELATIVE_PATH):
+            candidate = get_resource_path(rel_path)
+            if candidate.exists():
+                try:
+                    self.load(candidate, self.classes_path)
+                    return
+                except Exception as exc:
+                    logger.warning("Failed to load default CNN model from %s: %s.", candidate, exc)
+
+        logger.info(
+            "No pre-trained CNN model found at %s. Run scripts/train_tf_model.py to train.",
+            get_resource_path(self.DEFAULT_MODEL_RELATIVE_PATH),
+        )
 
     def load(
         self,
         model_path: Path | str,
         classes_path: Path | str | None = None,
     ) -> None:
-        """Loads a saved Keras model and its ordered class label list from disk.
+        """Loads a saved ONNX (or Keras) model and its ordered class label list from disk.
 
         Args:
-            model_path: Path to the `.keras` model file.
+            model_path: Path to the `.onnx` or `.keras` model file.
             classes_path: Optional path to `tf_ocr_classes.json`. If omitted, looks next to `model_path`.
         """
         m_path = Path(model_path)
         if not m_path.exists():
-            raise FileNotFoundError(f"TensorFlow model file not found at {m_path}")
+            raise FileNotFoundError(f"CNN model file not found at {m_path}")
 
         c_path = Path(classes_path) if classes_path else m_path.with_name(self.DEFAULT_CLASSES_FILENAME)
         if not c_path.exists():
@@ -106,9 +113,21 @@ class TensorFlowOCR(BaseOCREngine):
         if not isinstance(loaded_classes, list) or not loaded_classes:
             raise ValueError(f"Invalid or empty class mapping in {c_path}")
 
-        import tensorflow as tf
+        if m_path.suffix.lower() == ".onnx":
+            import onnxruntime as ort
 
-        self.model = tf.keras.models.load_model(m_path, compile=False)
+            self._session = ort.InferenceSession(str(m_path), providers=["CPUExecutionProvider"])
+            self._input_name = self._session.get_inputs()[0].name
+            self.model = None
+            self._backend = "onnx"
+        else:
+            import tensorflow as tf
+
+            self.model = tf.keras.models.load_model(m_path, compile=False)
+            self._session = None
+            self._input_name = None
+            self._backend = "keras"
+
         self.class_names = [str(c) for c in loaded_classes]
         self.model_path = m_path
         self.classes_path = c_path
@@ -122,10 +141,19 @@ class TensorFlowOCR(BaseOCREngine):
         return batch
 
     def _predict_batch(self, batch: np.ndarray, batch_size: int = 256) -> list[str]:
-        """Runs batched Keras inference and maps predicted class indices to character labels."""
+        """Runs batched inference and maps predicted class indices to character labels."""
         if batch.shape[0] == 0:
             return []
-        probs = self.model.predict(batch, batch_size=batch_size, verbose=0)
+
+        if self._backend == "onnx":
+            prob_chunks = [
+                self._session.run(None, {self._input_name: batch[i : i + batch_size]})[0]
+                for i in range(0, batch.shape[0], batch_size)
+            ]
+            probs = np.concatenate(prob_chunks, axis=0) if len(prob_chunks) > 1 else prob_chunks[0]
+        else:
+            probs = self.model.predict(batch, batch_size=batch_size, verbose=0)
+
         indices = np.argmax(probs, axis=1)
         return [self.class_names[int(idx)] for idx in indices]
 
