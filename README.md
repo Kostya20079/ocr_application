@@ -167,7 +167,7 @@ python scripts/train_tf_model.py --require-gpu
 python scripts/train_tf_model.py --require-gpu --mixed-precision
 
 # Optional: customize epochs, batch size, learning rate, or use an already-downloaded dataset directory:
-python scripts/train_tf_model.py --require-gpu --epochs 30 --batch-size 128 --learning-rate 0.001
+python scripts/train_tf_model.py --epochs 1 --batch-size 128 --learning-rate 0.001
 python scripts/train_tf_model.py --require-gpu --dataset-dir /path/to/ocr-dataset
 
 # Run the TensorFlow pipeline & ML statistical unit tests (uses temporary synthetic data, no Kaggle download):

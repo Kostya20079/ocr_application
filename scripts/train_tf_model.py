@@ -130,6 +130,9 @@ def configure_gpu(
 
 def download_kaggle_dataset(dataset_slug: str = DEFAULT_KAGGLE_DATASET) -> Path:
     """Downloads the Kaggle OCR dataset via kagglehub and returns its local path."""
+    import os
+
+    os.environ.setdefault("KAGGLEHUB_CACHE", str(Path(__file__).resolve().parent.parent / "data" / "dataset"))
     import kagglehub
 
     logger.info("Downloading Kaggle dataset '%s'...", dataset_slug)

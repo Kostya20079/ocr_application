@@ -11,25 +11,14 @@ from pathlib import Path
 
 def build() -> None:
     project_root = Path(__file__).resolve().parent.parent
-    app_entry = project_root / "app.py"
-    data_dir = project_root / "data"
-    locales_dir = project_root / "locales"
-
-    separator = ";" if sys.platform.startswith("win") else ":"
-    data_arg = f"{data_dir}{separator}data"
-    locales_arg = f"{locales_dir}{separator}locales"
+    spec_file = project_root / "OCRApplication.spec"
 
     cmd = [
         sys.executable,
         "-m",
         "PyInstaller",
         "--noconfirm",
-        "--onedir",
-        "--windowed",
-        "--name", "OCRApplication",
-        "--add-data", data_arg,
-        "--add-data", locales_arg,
-        str(app_entry)
+        str(spec_file),
     ]
 
     print("Running PyInstaller:")

@@ -163,6 +163,24 @@ class ImagePreprocessor:
         return merged_segments
 
     @staticmethod
+    def remove_border_artifacts(foreground_mask: np.ndarray) -> np.ndarray:
+        """Removes large connected components touching the image border (e.g. screenshot frames)."""
+        if foreground_mask.size == 0:
+            return foreground_mask
+
+        img_h, img_w = foreground_mask.shape[:2]
+        binary = (foreground_mask > 0).astype(np.uint8)
+        num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(binary, connectivity=8)
+
+        cleaned = foreground_mask.copy()
+        for label in range(1, num_labels):
+            x, y, w, h, _ = stats[label]
+            touches_border = x == 0 or y == 0 or (x + w) >= img_w or (y + h) >= img_h
+            if touches_border and (w > img_w * 0.5 or h > img_h * 0.5):
+                cleaned[labels == label] = 0
+        return cleaned
+
+    @staticmethod
     def segment_paragraphs(
         binary_image: np.ndarray,
         gap_multiplier: float = 2.5,
@@ -204,6 +222,7 @@ class ImagePreprocessor:
                 }
         """
         foreground_mask = ImagePreprocessor.invert_to_foreground_mask(binary_image)
+        foreground_mask = ImagePreprocessor.remove_border_artifacts(foreground_mask)
 
         # Horizontal projection profile: sum pixel intensities along rows
         h_profile = np.sum(foreground_mask > 0, axis=1)
@@ -354,6 +373,7 @@ class ImagePreprocessor:
                 }
         """
         foreground_mask = ImagePreprocessor.invert_to_foreground_mask(binary_image)
+        foreground_mask = ImagePreprocessor.remove_border_artifacts(foreground_mask)
         paragraphs = ImagePreprocessor.segment_paragraphs(foreground_mask)
         all_lines: list[dict[str, Any]] = []
 
