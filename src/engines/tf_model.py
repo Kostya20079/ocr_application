@@ -152,7 +152,11 @@ class TensorFlowOCR(BaseOCREngine):
             ]
             probs = np.concatenate(prob_chunks, axis=0) if len(prob_chunks) > 1 else prob_chunks[0]
         else:
-            probs = self.model.predict(batch, batch_size=batch_size, verbose=0)
+            prob_chunks = [
+                self.model(batch[i : i + batch_size], training=False).numpy()
+                for i in range(0, batch.shape[0], batch_size)
+            ]
+            probs = np.concatenate(prob_chunks, axis=0) if len(prob_chunks) > 1 else prob_chunks[0]
 
         indices = np.argmax(probs, axis=1)
         return [self.class_names[int(idx)] for idx in indices]

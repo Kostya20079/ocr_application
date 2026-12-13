@@ -17,11 +17,13 @@ from datetime import datetime, timezone
 import json
 import logging
 from pathlib import Path
+import platform
 import sys
 import tempfile
 import time
 from typing import Any
 
+import cv2
 import numpy as np
 import tensorflow as tf
 
@@ -31,6 +33,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from src.core.ml_statistics import evaluate_model_statistics
+from src.core.preprocessor import ImagePreprocessor
 
 logging.basicConfig(
     level=logging.INFO,
@@ -40,6 +43,8 @@ logging.basicConfig(
 logger = logging.getLogger("train_tf_model")
 
 DEFAULT_KAGGLE_DATASET = "msharathgowda/ocr-dataset"
+DEFAULT_TEMPLATES_DIR = PROJECT_ROOT / "data" / "templates"
+DEFAULT_LOCAL_DATASET_DIR = PROJECT_ROOT / "data" / "dataset"
 DEFAULT_IMAGE_SIZE: tuple[int, int] = (32, 32)
 DEFAULT_MODEL_PATH = PROJECT_ROOT / "data" / "models" / "tf_ocr_model.keras"
 DEFAULT_CLASSES_PATH = PROJECT_ROOT / "data" / "models" / "tf_ocr_classes.json"
@@ -54,12 +59,18 @@ class TrainingConfig:
 
     dataset_slug: str = DEFAULT_KAGGLE_DATASET
     dataset_dir: Path | None = None
+    templates_dir: Path | None = None
+    include_templates: bool = False
     output_model: Path = DEFAULT_MODEL_PATH
     output_classes: Path | None = None
     output_metadata: Path | None = None
     image_size: tuple[int, int] = DEFAULT_IMAGE_SIZE
     batch_size: int = 128
     epochs: int = 30
+    steps_per_epoch: int | None = None
+    validation_steps: int | None = None
+    max_samples_per_class: int | None = None
+    min_samples_per_class: int = 0
     learning_rate: float = 1e-3
     validation_split: float = 0.2
     early_stopping_patience: int = 6
@@ -70,6 +81,8 @@ class TrainingConfig:
     cache_dataset: bool = False
     seed: int = 42
     export_onnx_only: Path | None = None
+    check_gpu: bool = False
+    test_sample: Path | None = None
 
     def resolved_classes_path(self) -> Path:
         return self.output_classes or self.output_model.with_name("tf_ocr_classes.json")
@@ -89,10 +102,20 @@ def configure_gpu(
         mixed_precision: If True and a GPU is present, enables `mixed_float16`.
 
     Returns:
-        Dictionary summarizing detected GPU devices and active precision policy.
+        Dictionary summarizing detected GPU devices, CUDA build info, and active precision policy.
     """
     gpus = tf.config.list_physical_devices("GPU")
     gpu_names: list[str] = []
+    built_with_cuda = bool(tf.test.is_built_with_cuda())
+    build_info: dict[str, Any] = {}
+    try:
+        raw_info = tf.sysconfig.get_build_info()
+        build_info = {
+            "cuda_version": raw_info.get("cuda_version"),
+            "cudnn_version": raw_info.get("cudnn_version"),
+        }
+    except Exception:
+        build_info = {}
 
     for gpu in gpus:
         gpu_names.append(getattr(gpu, "name", str(gpu)))
@@ -101,11 +124,31 @@ def configure_gpu(
         except RuntimeError as exc:
             logger.warning("Could not set memory growth on %s: %s", gpu, exc)
 
-    if require_gpu and not gpus:
-        raise RuntimeError(
-            "GPU training was requested (--require-gpu), but TensorFlow detected 0 physical GPU devices. "
-            "Verify your NVIDIA drivers, CUDA/cuDNN libraries, and TensorFlow GPU setup."
-        )
+    os_name = platform.system()
+    if not gpus:
+        if os_name == "Windows":
+            hint = (
+                "Native Windows TensorFlow >= 2.11 does not support NVIDIA GPUs (including RTX 4060). "
+                "To train on your GPU, run inside WSL2 (Ubuntu) with: pip install -r requirements-train.txt "
+                "(which installs tensorflow[and-cuda])."
+            )
+        elif not built_with_cuda:
+            hint = (
+                "This TensorFlow build lacks CUDA support. Install GPU wheels with: "
+                "pip install 'tensorflow[and-cuda]>=2.16.0'."
+            )
+        else:
+            hint = (
+                "Verify NVIDIA drivers (`nvidia-smi`) and CUDA/cuDNN runtime libraries "
+                "(or install `pip install 'tensorflow[and-cuda]>=2.16.0'`)."
+            )
+
+        if require_gpu:
+            raise RuntimeError(
+                f"GPU training was requested (--require-gpu), but TensorFlow {tf.__version__} detected "
+                f"0 physical GPU devices (built_with_cuda={built_with_cuda}, os={os_name}). {hint}"
+            )
+        logger.warning("No GPU detected on %s (TF %s, built_with_cuda=%s). %s", os_name, tf.__version__, built_with_cuda, hint)
 
     if mixed_precision and gpus:
         policy_name = "mixed_float16"
@@ -123,6 +166,10 @@ def configure_gpu(
         logger.warning("No GPU detected; running on CPU (policy=%s).", active_policy)
 
     return {
+        "tf_version": tf.__version__,
+        "os": os_name,
+        "built_with_cuda": built_with_cuda,
+        "build_info": build_info,
         "gpu_count": len(gpus),
         "gpu_names": gpu_names,
         "mixed_precision": active_policy == "mixed_float16",
@@ -213,26 +260,242 @@ def normalize_glyph_tensor(
     image: tf.Tensor,
     label: tf.Tensor,
     polarity: str = "auto",
+    binarize: bool = True,
 ) -> tuple[tf.Tensor, tf.Tensor]:
-    """Scales glyph images to [0.0, 1.0] float32 and aligns white-on-black polarity.
+    """Scales glyph images to [0.0, 1.0] float32, aligns white-on-black polarity, and binarizes.
 
-    `ImagePreprocessor.normalize_character` outputs white foreground (1.0) on black
-    background (0.0). In `auto` mode, images whose mean intensity exceeds 0.5
-    (dark text on light background) are inverted per-sample in vectorized TensorFlow ops.
+    `ImagePreprocessor.normalize_character` outputs binary white foreground (1.0) on black
+    background (0.0). In `auto` mode, border pixels (or overall mean when degenerate) are
+    checked so dark-on-light images are inverted per-sample in vectorized TensorFlow ops.
     """
     img = tf.cast(image, tf.float32) / 255.0
 
     if polarity == "black-on-white":
         img = 1.0 - img
     elif polarity == "auto":
-        # Per-sample mean over (H, W, C) keeps shape (B, 1, 1, 1) for batched tensors
-        reduce_axes = tf.range(tf.rank(img) - 3, tf.rank(img))
-        means = tf.reduce_mean(img, axis=reduce_axes, keepdims=True)
-        img = tf.where(means > 0.5, 1.0 - img, img)
+        rank = tf.rank(img)
+        # Use border pixels (top/bottom/left/right) to detect background intensity robustly
+        if rank == 4:
+            top = tf.reduce_mean(img[:, 0, :, :], axis=(1, 2), keepdims=True)
+            bottom = tf.reduce_mean(img[:, -1, :, :], axis=(1, 2), keepdims=True)
+            left = tf.reduce_mean(img[:, :, 0, :], axis=(1, 2), keepdims=True)
+            right = tf.reduce_mean(img[:, :, -1, :], axis=(1, 2), keepdims=True)
+            border_mean = tf.reshape(0.25 * (top + bottom + left + right), (-1, 1, 1, 1))
+            img = tf.where(border_mean > 0.5, 1.0 - img, img)
+        else:
+            top = tf.reduce_mean(img[0, :, :])
+            bottom = tf.reduce_mean(img[-1, :, :])
+            left = tf.reduce_mean(img[:, 0, :])
+            right = tf.reduce_mean(img[:, -1, :])
+            border_mean = 0.25 * (top + bottom + left + right)
+            img = tf.where(border_mean > 0.5, 1.0 - img, img)
     elif polarity != "white-on-black":
         raise ValueError(f"Unsupported polarity mode: {polarity!r}")
 
-    return tf.clip_by_value(img, 0.0, 1.0), label
+    img = tf.clip_by_value(img, 0.0, 1.0)
+    if binarize:
+        # Match ImagePreprocessor.normalize_character (> 100/255 threshold -> binary 0.0 / 1.0)
+        img = tf.where(img > (100.0 / 255.0), 1.0, 0.0)
+    return img, label
+
+
+def _tight_crop_and_pad_batch_np(
+    images: np.ndarray,
+    target_size: tuple[int, int] = DEFAULT_IMAGE_SIZE,
+    is_foreground: bool = False,
+) -> np.ndarray:
+    """Normalizes a batch of 2D/3D glyph arrays using ImagePreprocessor.normalize_character."""
+    target_h, target_w = target_size
+    out = np.empty((len(images), target_h, target_w), dtype=np.uint8)
+    for i, img in enumerate(images):
+        arr = img[:, :, 0] if img.ndim == 3 else img
+        out[i] = ImagePreprocessor.normalize_character(
+            arr,
+            target_size=(target_w, target_h),
+            is_foreground=is_foreground,
+        )
+    return out
+
+
+def _load_templates_arrays(
+    templates_dir: Path,
+    target_size: tuple[int, int] = DEFAULT_IMAGE_SIZE,
+) -> tuple[np.ndarray, list[str]]:
+    """Loads pre-normalized template glyphs from `<templates_dir>/index.json`."""
+    index_path = templates_dir / "index.json"
+    if not index_path.exists():
+        return np.empty((0, target_size[0], target_size[1]), dtype=np.uint8), []
+
+    with open(index_path, "r", encoding="utf-8") as f:
+        metadata: list[dict[str, Any]] = json.load(f)
+
+    imgs: list[np.ndarray] = []
+    labels: list[str] = []
+    target_h, target_w = target_size
+
+    for entry in metadata:
+        filename = entry.get("filename")
+        char = entry.get("char")
+        if not filename or char is None:
+            continue
+        img_path = templates_dir / filename
+        if not img_path.exists():
+            continue
+        img = cv2.imread(str(img_path), cv2.IMREAD_GRAYSCALE)
+        if img is None:
+            continue
+        if img.shape != (target_h, target_w):
+            img = ImagePreprocessor.normalize_character(
+                img, target_size=(target_w, target_h), is_foreground=True
+            )
+        else:
+            img = np.where(img > 100, 255, 0).astype(np.uint8)
+        imgs.append(img)
+        labels.append(str(char))
+
+    if not imgs:
+        return np.empty((0, target_h, target_w), dtype=np.uint8), []
+    return np.stack(imgs), labels
+
+
+def _find_local_npz_file(root: Path) -> Path | None:
+    """Finds `character_font.npz` inside `root` (including nested kagglehub cache directories)."""
+    direct = root / "character_font.npz"
+    if direct.is_file():
+        return direct
+    for candidate in sorted(root.rglob("character_font.npz")):
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def _load_local_npz_arrays(
+    npz_path: Path,
+    target_size: tuple[int, int] = DEFAULT_IMAGE_SIZE,
+    max_samples_per_class: int | None = None,
+    seed: int = 42,
+) -> tuple[np.ndarray, list[str]]:
+    """Loads `character_font.npz` (26 uppercase classes) with stratified per-class sampling."""
+    alphabet = [chr(ord("A") + i) for i in range(26)]
+    rng = np.random.default_rng(seed)
+
+    with np.load(npz_path) as data:
+        imgs_all = data["images"]
+        lbls_all = data["labels"]
+
+        selected_indices: list[np.ndarray] = []
+        for cls_idx in range(26):
+            cls_pos = np.flatnonzero(lbls_all == cls_idx)
+            if cls_pos.size == 0:
+                continue
+            if max_samples_per_class is not None and cls_pos.size > max_samples_per_class:
+                cls_pos = rng.choice(cls_pos, size=max_samples_per_class, replace=False)
+            selected_indices.append(cls_pos)
+
+        if not selected_indices:
+            return np.empty((0, target_size[0], target_size[1]), dtype=np.uint8), []
+
+        idx = np.concatenate(selected_indices)
+        rng.shuffle(idx)
+        raw_imgs = np.asarray(imgs_all[idx], dtype=np.uint8)
+        raw_lbls = np.asarray(lbls_all[idx], dtype=np.int64)
+
+    # Binarize and tight-crop/pad to match ImagePreprocessor.normalize_character at inference
+    bin_imgs = np.where(raw_imgs > 100, 255, 0).astype(np.uint8)
+    norm_imgs = _tight_crop_and_pad_batch_np(bin_imgs, target_size=target_size, is_foreground=True)
+    str_labels = [alphabet[int(c)] for c in raw_lbls]
+    return norm_imgs, str_labels
+
+
+def build_combined_tf_datasets(
+    templates_dir: Path | None,
+    dataset_dir: Path | None,
+    image_size: tuple[int, int] = DEFAULT_IMAGE_SIZE,
+    batch_size: int = 128,
+    validation_split: float = 0.2,
+    max_samples_per_class: int | None = 1500,
+    min_samples_per_class: int = 200,
+    cache_dataset: bool = False,
+    seed: int = 42,
+) -> tuple[tf.data.Dataset, tf.data.Dataset, list[str]] | None:
+    """Builds balanced, stratified train/val `tf.data.Dataset` from templates and/or local `.npz`."""
+    all_imgs: list[np.ndarray] = []
+    all_labels: list[str] = []
+
+    if templates_dir is not None and (templates_dir / "index.json").exists():
+        tpl_imgs, tpl_lbls = _load_templates_arrays(templates_dir, target_size=image_size)
+        if len(tpl_imgs) > 0:
+            logger.info("Loaded %d normalized glyphs from templates (%s).", len(tpl_imgs), templates_dir)
+            all_imgs.append(tpl_imgs)
+            all_labels.extend(tpl_lbls)
+
+    if dataset_dir is not None and dataset_dir.exists():
+        npz_path = _find_local_npz_file(dataset_dir)
+        if npz_path is not None:
+            npz_imgs, npz_lbls = _load_local_npz_arrays(
+                npz_path,
+                target_size=image_size,
+                max_samples_per_class=max_samples_per_class,
+                seed=seed,
+            )
+            if len(npz_imgs) > 0:
+                logger.info("Loaded %d normalized glyphs from %s.", len(npz_imgs), npz_path)
+                all_imgs.append(npz_imgs)
+                all_labels.extend(npz_lbls)
+
+    if not all_imgs:
+        return None
+
+    images_np = np.concatenate(all_imgs, axis=0)
+    class_names = sorted(set(all_labels))
+    class_to_idx = {c: i for i, c in enumerate(class_names)}
+    labels_np = np.array([class_to_idx[c] for c in all_labels], dtype=np.int32)
+
+    # Stratified train / val split BEFORE oversampling so validation stays leak-free
+    rng = np.random.default_rng(seed)
+    train_idx_parts: list[np.ndarray] = []
+    val_idx_parts: list[np.ndarray] = []
+    for cls_idx in range(len(class_names)):
+        cls_pos = np.flatnonzero(labels_np == cls_idx)
+        rng.shuffle(cls_pos)
+        if max_samples_per_class is not None and cls_pos.size > max_samples_per_class:
+            cls_pos = cls_pos[:max_samples_per_class]
+        n_val = max(1, int(round(cls_pos.size * validation_split))) if cls_pos.size >= 2 else 0
+        val_idx_parts.append(cls_pos[:n_val])
+        train_pos = cls_pos[n_val:]
+        if min_samples_per_class > 0 and 0 < train_pos.size < min_samples_per_class:
+            reps = int(np.ceil(min_samples_per_class / train_pos.size))
+            train_pos = np.tile(train_pos, reps)[:min_samples_per_class]
+        train_idx_parts.append(train_pos)
+
+    train_idx = np.concatenate([p for p in train_idx_parts if p.size > 0])
+    val_idx = np.concatenate([p for p in val_idx_parts if p.size > 0])
+    rng.shuffle(train_idx)
+
+    x_train = (images_np[train_idx].astype(np.float32) / 255.0)[..., np.newaxis]
+    y_train = labels_np[train_idx]
+    x_val = (images_np[val_idx].astype(np.float32) / 255.0)[..., np.newaxis]
+    y_val = labels_np[val_idx]
+
+    train_ds = tf.data.Dataset.from_tensor_slices((x_train, y_train))
+    train_ds = train_ds.shuffle(buffer_size=min(len(x_train), 50000), seed=seed, reshuffle_each_iteration=True)
+    train_ds = train_ds.batch(batch_size)
+    val_ds = tf.data.Dataset.from_tensor_slices((x_val, y_val)).batch(batch_size)
+
+    if cache_dataset:
+        train_ds = train_ds.cache()
+        val_ds = val_ds.cache()
+
+    train_ds = train_ds.prefetch(tf.data.AUTOTUNE)
+    val_ds = val_ds.prefetch(tf.data.AUTOTUNE)
+
+    logger.info(
+        "Prepared combined tf.data pipelines: %d classes | train=%d samples | val=%d samples",
+        len(class_names),
+        len(x_train),
+        len(x_val),
+    )
+    return train_ds, val_ds, class_names
 
 
 def build_tf_datasets(
@@ -396,6 +659,26 @@ def build_ocr_cnn_model(
     return model
 
 
+def _strip_augmentation_for_inference(model: tf.keras.Model) -> tf.keras.Model:
+    """Returns an inference-clean model without training-only random augmentation layers."""
+    layer_names = {layer.name for layer in model.layers}
+    if "glyph_augmentation" not in layer_names:
+        return model
+
+    input_shape = model.input_shape[1:3]
+    num_classes = int(model.output_shape[-1])
+    clean_model = build_ocr_cnn_model(
+        num_classes=num_classes,
+        image_size=(int(input_shape[0]), int(input_shape[1])),
+        use_augmentation=False,
+    )
+    src_layers = {layer.name: layer for layer in model.layers}
+    for dst_layer in clean_model.layers:
+        if dst_layer.name in src_layers and dst_layer.weights:
+            dst_layer.set_weights(src_layers[dst_layer.name].get_weights())
+    return clean_model
+
+
 def export_onnx_model(model: tf.keras.Model, onnx_path: Path) -> Path:
     """Exports a trained Keras model to ONNX format for lightweight runtime inference."""
     try:
@@ -405,10 +688,11 @@ def export_onnx_model(model: tf.keras.Model, onnx_path: Path) -> Path:
             "tf2onnx is required to export ONNX models. Install training dependencies: pip install -r requirements-train.txt"
         ) from exc
 
+    export_model = _strip_augmentation_for_inference(model)
     onnx_path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp_dir:
         saved_model_dir = Path(tmp_dir) / "saved_model"
-        model.export(str(saved_model_dir))
+        export_model.export(str(saved_model_dir))
         tf2onnx.convert.from_saved_model(
             str(saved_model_dir),
             output_path=str(onnx_path),
@@ -451,6 +735,89 @@ def save_training_artifacts(
     logger.info("Saved training metadata to %s", metadata_path)
 
 
+def _resolve_datasets(config: TrainingConfig) -> tuple[tf.data.Dataset, tf.data.Dataset, list[str]]:
+    """Selects combined templates+npz pipeline when configured/available, or folder pipeline."""
+    dataset_path: Path | None = Path(config.dataset_dir) if config.dataset_dir is not None else None
+    templates_path: Path | None = None
+    if config.templates_dir is not None:
+        templates_path = Path(config.templates_dir)
+    elif config.include_templates and (DEFAULT_TEMPLATES_DIR / "index.json").exists():
+        templates_path = DEFAULT_TEMPLATES_DIR
+
+    if dataset_path is None and DEFAULT_LOCAL_DATASET_DIR.exists():
+        if _find_local_npz_file(DEFAULT_LOCAL_DATASET_DIR) is not None:
+            dataset_path = DEFAULT_LOCAL_DATASET_DIR
+
+    has_npz = dataset_path is not None and _find_local_npz_file(dataset_path) is not None
+    if templates_path is not None or has_npz:
+        combined = build_combined_tf_datasets(
+            templates_dir=templates_path,
+            dataset_dir=dataset_path,
+            image_size=config.image_size,
+            batch_size=config.batch_size,
+            validation_split=config.validation_split,
+            max_samples_per_class=config.max_samples_per_class,
+            min_samples_per_class=config.min_samples_per_class,
+            cache_dataset=config.cache_dataset,
+            seed=config.seed,
+        )
+        if combined is not None:
+            return combined
+
+    if dataset_path is None:
+        dataset_path = download_kaggle_dataset(config.dataset_slug)
+
+    return build_tf_datasets(
+        dataset_dir=dataset_path,
+        image_size=config.image_size,
+        batch_size=config.batch_size,
+        validation_split=config.validation_split,
+        polarity=config.polarity,
+        cache_dataset=config.cache_dataset,
+        seed=config.seed,
+    )
+
+
+def _run_sample_quality_check(
+    model_path: Path,
+    classes_path: Path,
+    sample_path: Path,
+) -> dict[str, Any] | None:
+    """Runs post-training OCR recognition on a sample image and logs accuracy if ground truth exists."""
+    if not sample_path.exists():
+        return None
+    try:
+        from src.engines.tf_model import TensorFlowOCR
+
+        engine = TensorFlowOCR(model_path=model_path, classes_path=classes_path)
+        recognized = engine.recognize(sample_path)
+        result: dict[str, Any] = {
+            "sample_path": str(sample_path),
+            "recognized_text": recognized,
+        }
+        gt_path = sample_path.with_suffix(".txt")
+        if gt_path.exists():
+            expected = gt_path.read_text(encoding="utf-8").strip()
+            exp_flat = " ".join(expected.split())
+            rec_flat = " ".join(recognized.split())
+            matches = sum(a == b for a, b in zip(exp_flat, rec_flat))
+            char_acc = matches / max(len(exp_flat), len(rec_flat), 1)
+            result["expected_text"] = expected
+            result["char_match_ratio"] = round(char_acc, 4)
+            logger.info(
+                "Sample check (%s) | char_match=%.1f%% | predicted=%r",
+                sample_path.name,
+                char_acc * 100.0,
+                recognized,
+            )
+        else:
+            logger.info("Sample check (%s) | predicted=%r", sample_path.name, recognized)
+        return result
+    except Exception as exc:
+        logger.warning("Post-training sample check failed: %s", exc)
+        return None
+
+
 def train_tf_model(config: TrainingConfig) -> dict[str, Any]:
     """Executes the full TensorFlow OCR training pipeline and saves artifacts.
 
@@ -468,21 +835,7 @@ def train_tf_model(config: TrainingConfig) -> dict[str, Any]:
         mixed_precision=config.mixed_precision,
     )
 
-    dataset_path = (
-        Path(config.dataset_dir)
-        if config.dataset_dir is not None
-        else download_kaggle_dataset(config.dataset_slug)
-    )
-
-    train_ds, val_ds, class_names = build_tf_datasets(
-        dataset_dir=dataset_path,
-        image_size=config.image_size,
-        batch_size=config.batch_size,
-        validation_split=config.validation_split,
-        polarity=config.polarity,
-        cache_dataset=config.cache_dataset,
-        seed=config.seed,
-    )
+    train_ds, val_ds, class_names = _resolve_datasets(config)
 
     model = build_ocr_cnn_model(
         num_classes=len(class_names),
@@ -516,26 +869,44 @@ def train_tf_model(config: TrainingConfig) -> dict[str, Any]:
         ),
     ]
 
-    logger.info("Starting training for up to %d epochs (batch_size=%d)...", config.epochs, config.batch_size)
-    history = model.fit(
-        train_ds,
-        validation_data=val_ds,
-        epochs=config.epochs,
-        callbacks=callbacks,
+    logger.info(
+        "Starting training for up to %d epochs (batch_size=%d, steps_per_epoch=%s)...",
+        config.epochs,
+        config.batch_size,
+        config.steps_per_epoch,
     )
+    fit_kwargs: dict[str, Any] = {
+        "validation_data": val_ds,
+        "epochs": config.epochs,
+        "callbacks": callbacks,
+    }
+    if config.steps_per_epoch is not None:
+        train_ds = train_ds.repeat()
+        fit_kwargs["steps_per_epoch"] = config.steps_per_epoch
+    if config.validation_steps is not None:
+        fit_kwargs["validation_steps"] = config.validation_steps
 
-    val_loss, val_accuracy = model.evaluate(val_ds, verbose=0)
+    history = model.fit(train_ds, **fit_kwargs)
 
-    # Collect validation predictions & probabilities in one vectorized pass for ML statistical tests
+    # Single vectorized pass over validation dataset (avoids redundant model.evaluate pass)
     y_true_parts: list[np.ndarray] = []
     y_prob_parts: list[np.ndarray] = []
-    for batch_x, batch_y in val_ds:
+    val_iter = val_ds.take(config.validation_steps) if config.validation_steps is not None else val_ds
+    for batch_x, batch_y in val_iter:
         y_true_parts.append(batch_y.numpy())
         y_prob_parts.append(model(batch_x, training=False).numpy())
 
     y_true_val = np.concatenate(y_true_parts, axis=0) if y_true_parts else np.empty((0,), dtype=np.int64)
     y_prob_val = np.concatenate(y_prob_parts, axis=0) if y_prob_parts else np.empty((0, len(class_names)), dtype=np.float32)
     y_pred_val = np.argmax(y_prob_val, axis=1) if y_prob_val.size else np.empty((0,), dtype=np.int64)
+
+    if y_true_val.size > 0:
+        val_accuracy = float(np.mean(y_pred_val == y_true_val))
+        clipped_probs = np.clip(y_prob_val[np.arange(len(y_true_val)), y_true_val], 1e-7, 1.0)
+        val_loss = float(-np.mean(np.log(clipped_probs)))
+    else:
+        val_accuracy = 0.0
+        val_loss = 0.0
 
     val_acc_hist = history.history.get("val_accuracy", [])
     train_acc_hist = history.history.get("accuracy", [])
@@ -586,6 +957,15 @@ def train_tf_model(config: TrainingConfig) -> dict[str, Any]:
         metadata=metadata,
     )
 
+    if config.test_sample is not None:
+        sample_result = _run_sample_quality_check(
+            model_path=config.output_model,
+            classes_path=config.resolved_classes_path(),
+            sample_path=Path(config.test_sample),
+        )
+        if sample_result is not None:
+            metadata["sample_quality_check"] = sample_result
+
     logger.info(
         "Training finished in %.2fs | val_accuracy=%.4f | val_loss=%.4f",
         elapsed_sec,
@@ -598,7 +978,7 @@ def train_tf_model(config: TrainingConfig) -> dict[str, Any]:
 def parse_args(argv: list[str] | None = None) -> TrainingConfig:
     """Parses CLI arguments into a `TrainingConfig`."""
     parser = argparse.ArgumentParser(
-        description="Train custom TensorFlow CNN OCR model on Kaggle msharathgowda/ocr-dataset."
+        description="Train custom TensorFlow CNN OCR model on templates + Kaggle character datasets."
     )
     parser.add_argument(
         "--dataset-slug",
@@ -612,6 +992,17 @@ def parse_args(argv: list[str] | None = None) -> TrainingConfig:
         help="Optional local dataset directory (skips kagglehub download when provided).",
     )
     parser.add_argument(
+        "--templates-dir",
+        type=Path,
+        default=None,
+        help="Optional character templates directory (defaults to data/templates when present).",
+    )
+    parser.add_argument(
+        "--no-templates",
+        action="store_true",
+        help="Exclude data/templates classes and train only on the external dataset.",
+    )
+    parser.add_argument(
         "--output-model",
         type=Path,
         default=DEFAULT_MODEL_PATH,
@@ -622,6 +1013,30 @@ def parse_args(argv: list[str] | None = None) -> TrainingConfig:
         type=int,
         default=30,
         help="Maximum training epochs (default: 30).",
+    )
+    parser.add_argument(
+        "--steps-per-epoch",
+        type=int,
+        default=None,
+        help="Optional cap on training steps per epoch (useful for quick test runs).",
+    )
+    parser.add_argument(
+        "--validation-steps",
+        type=int,
+        default=None,
+        help="Optional cap on validation steps.",
+    )
+    parser.add_argument(
+        "--max-samples-per-class",
+        type=int,
+        default=1500,
+        help="Maximum samples per class from large datasets for balanced training (default: 1500).",
+    )
+    parser.add_argument(
+        "--min-samples-per-class",
+        type=int,
+        default=200,
+        help="Minimum training samples per class via repetition of rare classes (default: 200).",
     )
     parser.add_argument(
         "--batch-size",
@@ -679,13 +1094,30 @@ def parse_args(argv: list[str] | None = None) -> TrainingConfig:
         default=None,
         help="Convert an existing .keras model to .onnx without training.",
     )
+    parser.add_argument(
+        "--check-gpu",
+        action="store_true",
+        help="Print TensorFlow GPU/CUDA diagnostics and exit.",
+    )
+    parser.add_argument(
+        "--test-sample",
+        type=Path,
+        default=PROJECT_ROOT / "data" / "samples" / "text-sample1.png",
+        help="Optional sample image path for post-training recognition check.",
+    )
 
     args = parser.parse_args(argv)
     return TrainingConfig(
         dataset_slug=args.dataset_slug,
         dataset_dir=args.dataset_dir,
+        templates_dir=args.templates_dir,
+        include_templates=not args.no_templates,
         output_model=args.output_model,
         epochs=args.epochs,
+        steps_per_epoch=args.steps_per_epoch,
+        validation_steps=args.validation_steps,
+        max_samples_per_class=args.max_samples_per_class,
+        min_samples_per_class=args.min_samples_per_class,
         batch_size=args.batch_size,
         learning_rate=args.learning_rate,
         validation_split=args.validation_split,
@@ -696,11 +1128,17 @@ def parse_args(argv: list[str] | None = None) -> TrainingConfig:
         cache_dataset=args.cache_dataset,
         seed=args.seed,
         export_onnx_only=args.export_onnx_only,
+        check_gpu=args.check_gpu,
+        test_sample=args.test_sample,
     )
 
 
 def main() -> int:
     config = parse_args()
+    if config.check_gpu:
+        info = configure_gpu(require_gpu=config.require_gpu, mixed_precision=config.mixed_precision)
+        print(json.dumps(info, indent=2))
+        return 0
     if config.export_onnx_only is not None:
         keras_path = Path(config.export_onnx_only)
         model = tf.keras.models.load_model(keras_path, compile=False)

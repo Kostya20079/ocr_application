@@ -166,17 +166,25 @@ The training pipeline automatically:
 5. Serializes the trained model artifact to `data/models/hog_knn_model.pkl`.
 
 ### Training Custom TensorFlow CNN Model (GPU)
-The Custom TensorFlow CNN engine uses a Keras model trained on the Kaggle OCR dataset (`msharathgowda/ocr-dataset`, downloaded automatically via `kagglehub`):
+The Custom TensorFlow CNN engine uses a Keras model trained on `data/templates/` (all 102 character classes: uppercase, lowercase, digits, punctuation) combined with the local/Kaggle character dataset (`data/dataset/` or `msharathgowda/ocr-dataset`), normalized identically to `ImagePreprocessor.normalize_character()`.
+
+> **Windows NVIDIA GPU (e.g. RTX 4060) Note:** TensorFlow 2.11+ dropped native Windows GPU support. On Windows, run training inside **WSL2 (Ubuntu)** so `pip install -r requirements-train.txt` installs `tensorflow[and-cuda]` with full RTX 4060 GPU acceleration.
 
 ```bash
+# Verify GPU / CUDA detection first:
+python scripts/train_tf_model.py --check-gpu
+
 # Train on your NVIDIA GPU (enables GPU memory growth and fails fast if no GPU is detected):
 python scripts/train_tf_model.py --require-gpu
 
 # Train on GPU with mixed precision (FP16) for faster Tensor Core training:
 python scripts/train_tf_model.py --require-gpu --mixed-precision
 
+# Quick smoke test (1 epoch, 500 steps):
+python scripts/train_tf_model.py --epochs 1 --steps-per-epoch 500
+
 # Optional: customize epochs, batch size, learning rate, or use an already-downloaded dataset directory:
-python scripts/train_tf_model.py --epochs 1 --batch-size 128 --learning-rate 0.001
+python scripts/train_tf_model.py --epochs 30 --batch-size 128 --learning-rate 0.001
 python scripts/train_tf_model.py --require-gpu --dataset-dir /path/to/ocr-dataset
 
 # Export an already-trained .keras model to .onnx without re-training:
@@ -187,12 +195,12 @@ python -m unittest tests/test_tf_model.py tests/test_ml_statistics.py -v
 ```
 
 The TensorFlow training pipeline automatically:
-1. Configures physical GPU devices with `set_memory_growth(gpu, True)` (and optional `mixed_float16` policy).
-2. Downloads `msharathgowda/ocr-dataset` via `kagglehub` (unless `--dataset-dir` is provided) and discovers class/split directories.
-3. Normalizes `32×32` grayscale glyphs to white-on-black `[0.0, 1.0]` tensors matching `ImagePreprocessor.normalize_character`.
+1. Configures physical GPU devices with `set_memory_growth(gpu, True)` (and optional `mixed_float16` policy), or explains why GPU wasn't detected (e.g. native Windows vs WSL2).
+2. Combines `data/templates/` (102 classes) with `data/dataset/` (`character_font.npz`) or downloads `msharathgowda/ocr-dataset` via `kagglehub`, balancing classes via stratified sampling.
+3. Normalizes `32×32` grayscale glyphs to binary white-on-black `[0.0, 1.0]` tensors matching `ImagePreprocessor.normalize_character`.
 4. Trains the custom 3-block CNN with `ModelCheckpoint`, `EarlyStopping`, and `ReduceLROnPlateau`.
-5. Runs post-training statistical validation (`Shapiro-Wilk` normality tests, `Binomial` chance-level test, `Chi-square` class-error uniformity test, Macro F1, Cohen's Kappa, MCC, Log Loss, ECE, and train/val overfitting gap check).
-6. Saves artifacts to `data/models/tf_ocr_model.keras`, exports `data/models/tf_ocr_model.onnx` (for lightweight runtime inference), and writes `data/models/tf_ocr_classes.json` and `data/models/tf_ocr_metadata.json`.
+5. Runs post-training statistical validation (`Shapiro-Wilk`, `Binomial`, `Chi-square`, Macro F1, Cohen's Kappa, MCC, Log Loss, ECE) plus a sample quality check on `data/samples/text-sample1.png`.
+6. Saves artifacts to `data/models/tf_ocr_model.keras`, exports an inference-clean `data/models/tf_ocr_model.onnx`, and writes `data/models/tf_ocr_classes.json` and `data/models/tf_ocr_metadata.json`.
 
 ---
 

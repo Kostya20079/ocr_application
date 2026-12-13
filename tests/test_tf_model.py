@@ -14,6 +14,8 @@ import tensorflow as tf
 from scripts.train_tf_model import (
     DEFAULT_KAGGLE_DATASET,
     TrainingConfig,
+    _strip_augmentation_for_inference,
+    build_combined_tf_datasets,
     build_ocr_cnn_model,
     build_tf_datasets,
     configure_gpu,
@@ -180,6 +182,66 @@ class TestTrainTFModelPipeline(unittest.TestCase):
         preds = model(dummy, training=False).numpy()
         self.assertEqual(preds.shape, (2, 36))
         np.testing.assert_allclose(preds.sum(axis=1), np.ones(2), atol=1e-4)
+
+        tf.keras.mixed_precision.set_global_policy("float32")
+        f32_model = build_ocr_cnn_model(num_classes=10, image_size=(32, 32), use_augmentation=True)
+        stripped = _strip_augmentation_for_inference(f32_model)
+        self.assertNotIn("glyph_augmentation", [l.name for l in stripped.layers])
+        sample = np.random.rand(2, 32, 32, 1).astype(np.float32)
+        np.testing.assert_allclose(
+            f32_model(sample, training=False).numpy(),
+            stripped(sample, training=False).numpy(),
+            atol=1e-5,
+        )
+
+    def test_parse_args_steps_and_check_gpu(self) -> None:
+        """CLI parser supports --steps-per-epoch, --validation-steps, --check-gpu, and --no-templates."""
+        cfg = parse_args(["--epochs", "1", "--steps-per-epoch", "500", "--check-gpu", "--no-templates"])
+        self.assertEqual(cfg.epochs, 1)
+        self.assertEqual(cfg.steps_per_epoch, 500)
+        self.assertTrue(cfg.check_gpu)
+        self.assertFalse(cfg.include_templates)
+
+    def test_build_combined_tf_datasets_balances_templates_and_npz(self) -> None:
+        """build_combined_tf_datasets merges templates and npz with stratified val split."""
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            tpl_dir = root / "templates"
+            tpl_dir.mkdir()
+            index_entries = []
+            for ch_idx, ch in enumerate(("a", "b")):
+                for i in range(4):
+                    img = np.zeros((32, 32), dtype=np.uint8)
+                    img[8:24, 10 + i : 18 + i] = 255
+                    fname = f"tpl_{ch_idx}_{i}.png"
+                    cv2.imwrite(str(tpl_dir / fname), img)
+                    index_entries.append({"char": ch, "filename": fname})
+            with open(tpl_dir / "index.json", "w", encoding="utf-8") as f:
+                json.dump(index_entries, f)
+
+            ds_dir = root / "dataset"
+            ds_dir.mkdir()
+            npz_imgs = np.zeros((10, 32, 32), dtype=np.uint8)
+            npz_imgs[:, 6:26, 12:20] = 255
+            npz_lbls = np.zeros((10,), dtype=np.int64)  # label 0 -> 'A'
+            np.savez(ds_dir / "character_font.npz", images=npz_imgs, labels=npz_lbls)
+
+            res = build_combined_tf_datasets(
+                templates_dir=tpl_dir,
+                dataset_dir=ds_dir,
+                batch_size=4,
+                validation_split=0.25,
+                max_samples_per_class=6,
+                min_samples_per_class=6,
+                seed=42,
+            )
+            self.assertIsNotNone(res)
+            train_ds, val_ds, class_names = res
+            self.assertEqual(class_names, ["A", "a", "b"])
+            x_b, _ = next(iter(train_ds))
+            self.assertEqual(tuple(x_b.shape[1:]), (32, 32, 1))
+            v_b, _ = next(iter(val_ds))
+            self.assertEqual(tuple(v_b.shape[1:]), (32, 32, 1))
 
 
 class TestTensorFlowOCREngine(unittest.TestCase):
