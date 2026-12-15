@@ -104,52 +104,137 @@ def _setup_theme_styles(
     except Exception:
         pass
 
-    bg_main = "#f1f5f9"
-    card_bg = "#ffffff"
+    bg_main = "#e2e8f0"
+    card_bg = "#f8fafc"
+    step1_bg = "#f1f5f9"
+    step2_bg = "#eef2ff"
+    action_bg = "#1e293b"
+    toolbar_bg = "#f1f5f9"
+    border_col = "#cbd5e1"
     text_main = "#0f172a"
-    text_muted = "#64748b"
+    text_muted = "#475569"
 
-    header_bg = "#1e293b"
-    header_fg = "#ffffff"
+    header_bg = "#0f172a"
+    header_fg = "#f8fafc"
     header_sub = "#94a3b8"
 
     style.configure(
         ".",
         background=bg_main,
         foreground=text_main,
-        font=f(9)
+        font=f(11)
     )
     style.configure("TFrame", background=bg_main)
     style.configure(
         "Card.TFrame",
         background=card_bg,
+        relief="flat",
+        borderwidth=0
+    )
+    style.configure(
+        "ControlDeck.TFrame",
+        background=bg_main,
+        relief="flat",
+        borderwidth=0
+    )
+    style.configure(
+        "Step1Card.TFrame",
+        background=step1_bg,
         relief="solid",
-        borderwidth=1
+        borderwidth=1,
+        bordercolor=border_col
+    )
+    style.configure(
+        "Step1Inner.TFrame",
+        background=step1_bg
+    )
+    style.configure(
+        "Step2Card.TFrame",
+        background=step2_bg,
+        relief="solid",
+        borderwidth=1,
+        bordercolor="#c7d2fe"
+    )
+    style.configure(
+        "Step2Inner.TFrame",
+        background=step2_bg
+    )
+    style.configure(
+        "ActionCard.TFrame",
+        background=action_bg,
+        relief="flat",
+        borderwidth=0
+    )
+    style.configure(
+        "Toolbar.TFrame",
+        background=toolbar_bg,
+        relief="flat",
+        borderwidth=0
     )
     style.configure(
         "TLabelframe",
         background=card_bg,
         relief="solid",
-        borderwidth=1
+        borderwidth=1,
+        bordercolor=border_col
     )
     style.configure(
         "TLabelframe.Label",
         background=card_bg,
         foreground=text_main,
-        font=f(10, "bold")
+        font=f(11, "bold")
     )
 
     style.configure(
         "TLabel",
         background=bg_main,
         foreground=text_main,
-        font=f(9)
+        font=f(11)
     )
     style.configure(
         "Card.TLabel",
         background=card_bg,
         foreground=text_main,
-        font=f(9)
+        font=f(11)
+    )
+    style.configure(
+        "Step1.TLabel",
+        background=step1_bg,
+        foreground=text_main,
+        font=f(11)
+    )
+    style.configure(
+        "Step2.TLabel",
+        background=step2_bg,
+        foreground=text_main,
+        font=f(11)
+    )
+
+    # Combobox & Notebook
+    style.configure(
+        "TCombobox",
+        font=f(11),
+        padding=(8, 5),
+        fieldbackground="#ffffff",
+        background="#e2e8f0",
+        foreground=text_main
+    )
+    style.configure(
+        "TNotebook",
+        background=card_bg,
+        borderwidth=0
+    )
+    style.configure(
+        "TNotebook.Tab",
+        font=f(10, "bold"),
+        padding=(12, 6),
+        background="#e2e8f0",
+        foreground=text_muted
+    )
+    style.map(
+        "TNotebook.Tab",
+        background=[("selected", "#2563eb"), ("active", "#cbd5e1")],
+        foreground=[("selected", "#ffffff"), ("active", text_main)]
     )
 
     # Header bar
@@ -166,66 +251,81 @@ def _setup_theme_styles(
         "HeaderTitle.TLabel",
         background=header_bg,
         foreground=header_fg,
-        font=f(13, "bold")
+        font=f(15, "bold")
     )
     style.configure(
         "HeaderSubtitle.TLabel",
         background=header_bg,
         foreground=header_sub,
-        font=f(9)
+        font=f(10)
     )
     style.configure(
         "HeaderLang.TLabel",
         background=header_bg,
         foreground=header_fg,
-        font=f(9)
+        font=f(10)
     )
 
     # Badges and hints
     style.configure(
-        "SectionStep.TLabel",
-        background="#eff6ff",
-        foreground="#1d4ed8",
-        font=f(9, "bold")
+        "StepBadge1.TLabel",
+        background="#dbeafe",
+        foreground="#1e40af",
+        font=f(11, "bold"),
+        padding=(8, 3)
+    )
+    style.configure(
+        "StepBadge2.TLabel",
+        background="#e0e7ff",
+        foreground="#3730a3",
+        font=f(11, "bold"),
+        padding=(8, 3)
     )
     style.configure(
         "Hint.TLabel",
-        background=card_bg,
-        foreground=text_muted,
-        font=f(8)
+        background=step2_bg,
+        foreground="#334155",
+        font=f(10)
     )
     style.configure(
         "Stats.TLabel",
+        background=toolbar_bg,
+        foreground=text_muted,
+        font=f(10)
+    )
+    style.configure(
+        "ImgInfo.TLabel",
         background=card_bg,
         foreground=text_muted,
-        font=f(8)
+        font=f(10)
     )
     style.configure(
         "FileBadge.TLabel",
-        background="#f0fdf4",
-        foreground="#15803d",
-        font=f(8, "bold")
+        background="#dcfce7",
+        foreground="#166534",
+        font=f(10, "bold"),
+        padding=(8, 3)
     )
     style.configure(
         "Placeholder.TLabel",
         background=card_bg,
         foreground=text_muted,
-        font=f(10)
+        font=f(12)
     )
 
     # Buttons
     style.configure(
         "TButton",
-        font=f(9),
-        padding=(8, 4)
+        font=f(10, "bold"),
+        padding=(10, 6)
     )
 
     style.configure(
         "Primary.TButton",
-        font=f(10, "bold"),
+        font=f(11, "bold"),
         background="#2563eb",
         foreground="#ffffff",
-        padding=(14, 6),
+        padding=(16, 8),
         borderwidth=0
     )
     style.map(
@@ -233,33 +333,49 @@ def _setup_theme_styles(
         background=[
             ("pressed", "#1e40af"),
             ("active", "#3b82f6"),
-            ("disabled", "#94a3b8")
+            ("disabled", "#64748b")
         ],
-        foreground=[("disabled", "#e2e8f0")]
+        foreground=[("disabled", "#cbd5e1")]
     )
 
     style.configure(
         "Browse.TButton",
-        font=f(9, "bold"),
-        background="#0ea5e9",
+        font=f(10, "bold"),
+        background="#0284c7",
         foreground="#ffffff",
-        padding=(8, 4),
+        padding=(12, 6),
         borderwidth=0
     )
     style.map(
         "Browse.TButton",
         background=[
             ("pressed", "#0369a1"),
-            ("active", "#38bdf8")
+            ("active", "#0ea5e9")
+        ]
+    )
+
+    style.configure(
+        "Teal.TButton",
+        font=f(10, "bold"),
+        background="#0d9488",
+        foreground="#ffffff",
+        padding=(14, 7),
+        borderwidth=0
+    )
+    style.map(
+        "Teal.TButton",
+        background=[
+            ("pressed", "#0f766e"),
+            ("active", "#14b8a6")
         ]
     )
 
     style.configure(
         "Success.TButton",
-        font=f(9, "bold"),
+        font=f(10, "bold"),
         background="#10b981",
         foreground="#ffffff",
-        padding=(10, 4),
+        padding=(12, 6),
         borderwidth=0
     )
     style.map(
@@ -272,10 +388,10 @@ def _setup_theme_styles(
 
     style.configure(
         "Indigo.TButton",
-        font=f(9, "bold"),
+        font=f(10, "bold"),
         background="#6366f1",
         foreground="#ffffff",
-        padding=(10, 4),
+        padding=(12, 6),
         borderwidth=0
     )
     style.map(
@@ -288,17 +404,17 @@ def _setup_theme_styles(
 
     style.configure(
         "Danger.TButton",
-        font=f(9, "bold"),
-        background="#ef4444",
+        font=f(10, "bold"),
+        background="#dc2626",
         foreground="#ffffff",
-        padding=(8, 4),
+        padding=(14, 7),
         borderwidth=0
     )
     style.map(
         "Danger.TButton",
         background=[
             ("pressed", "#b91c1c"),
-            ("active", "#f87171")
+            ("active", "#ef4444")
         ]
     )
 
@@ -306,20 +422,21 @@ def _setup_theme_styles(
     style.configure(
         "Horizontal.TProgressbar",
         background="#2563eb",
-        troughcolor="#e2e8f0",
+        troughcolor="#cbd5e1",
         borderwidth=0
     )
     style.configure(
         "Status.TFrame",
-        background="#f8fafc",
+        background=card_bg,
         relief="solid",
-        borderwidth=1
+        borderwidth=1,
+        bordercolor=border_col
     )
     style.configure(
         "Status.TLabel",
-        background="#f8fafc",
+        background=card_bg,
         foreground=text_main,
-        font=f(9)
+        font=f(10)
     )
 
 
@@ -332,15 +449,20 @@ class OCRAppGUI:
 
         language.set_locale(DEFAULT_LOCALE)
         self.root.title(language("app_title"))
-        self.root.geometry("960x680")
-        self.root.minsize(800, 560)
-        self.root.configure(bg="#f1f5f9")
+        self.root.geometry("1140x780")
+        self.root.minsize(920, 620)
+        self.root.configure(bg="#e2e8f0")
 
         self.preview_zoom = 1.0
         self.ui_scale = 1.0
         self.ui_font = _pick_ui_font(self.root)
         self.mono_font = _pick_mono_font(self.root)
         self._last_accuracy_comparison: AccuracyComparisonReport | None = None
+
+        self.root.option_add(
+            "*TCombobox*Listbox.font",
+            (self.ui_font, _scaled_size(11, self.ui_scale))
+        )
 
         self.style = ttk.Style(self.root)
         _setup_theme_styles(self.style, self.ui_font, self.ui_scale)
@@ -470,65 +592,64 @@ class OCRAppGUI:
         )
 
         # -----------------------------------------------------
-        # 2. Configuration and controls
+        # 2. Guided workflow deck (Image -> Model -> Actions)
         # -----------------------------------------------------
 
-        self.control_frame = ttk.LabelFrame(
+        self.control_frame = ttk.Frame(
             main_box,
-            text=language("config_frame_title"),
-            padding=(12, 8, 12, 10)
+            style="ControlDeck.TFrame"
         )
         self.control_frame.pack(
             fill=tk.X,
-            pady=(0, 8)
+            pady=(0, 10)
         )
+        self.control_frame.columnconfigure(0, weight=5)
+        self.control_frame.columnconfigure(1, weight=6)
+        self.control_frame.columnconfigure(2, weight=0)
 
-        self.control_frame.columnconfigure(1, weight=1)
-
-        # Step 1: Image source
-
-        self.lbl_step1 = ttk.Label(
+        # Card 1: Image source
+        step1_card = ttk.Frame(
             self.control_frame,
-            text=language("step1_title"),
-            style="SectionStep.TLabel"
+            style="Step1Card.TFrame",
+            padding=(12, 10, 12, 10)
         )
-        self.lbl_step1.grid(
+        step1_card.grid(
             row=0,
             column=0,
-            sticky=tk.W,
-            padx=6,
-            pady=3
+            sticky="nsew",
+            padx=(0, 8)
         )
 
-        source_box = ttk.Frame(
-            self.control_frame,
-            style="Card.TFrame"
+        self.lbl_step1 = ttk.Label(
+            step1_card,
+            text=language("step1_title"),
+            style="StepBadge1.TLabel"
         )
-        source_box.grid(
-            row=0,
-            column=1,
-            sticky=tk.EW,
-            padx=6,
-            pady=3
-        )
+        self.lbl_step1.pack(anchor=tk.W, pady=(0, 8))
 
         self.lbl_samples = ttk.Label(
-            source_box,
+            step1_card,
             text=language("samples_label"),
-            style="Card.TLabel"
+            style="Step1.TLabel"
         )
-        self.lbl_samples.pack(
-            side=tk.LEFT,
-            padx=(0, 6)
+        self.lbl_samples.pack(anchor=tk.W, pady=(0, 4))
+
+        source_row = ttk.Frame(
+            step1_card,
+            style="Step1Inner.TFrame"
         )
+        source_row.pack(fill=tk.X)
 
         self.samples_combo = ttk.Combobox(
-            source_box,
+            source_row,
             state="readonly",
-            width=28
+            font=(self.ui_font, _scaled_size(11, self.ui_scale)),
+            width=24
         )
         self.samples_combo.pack(
             side=tk.LEFT,
+            fill=tk.X,
+            expand=True,
             padx=(0, 8)
         )
         self.samples_combo.bind(
@@ -537,102 +658,87 @@ class OCRAppGUI:
         )
 
         self.btn_browse = ttk.Button(
-            source_box,
-            text=language("browse_button"),
+            source_row,
+            text=f"📁  {language('browse_button')}",
             style="Browse.TButton",
             command=self._browse_custom_image
         )
-        self.btn_browse.pack(
-            side=tk.LEFT,
-            padx=(0, 8)
-        )
+        self.btn_browse.pack(side=tk.LEFT)
 
         self.lbl_current_file = ttk.Label(
-            source_box,
+            step1_card,
             text="",
             style="FileBadge.TLabel"
         )
         self.lbl_current_file.pack(
-            side=tk.LEFT,
-            padx=(4, 0)
+            anchor=tk.W,
+            pady=(8, 0)
         )
 
-        # Step 2: OCR engine selection
-
-        self.lbl_step2 = ttk.Label(
+        # Card 2: OCR model selection
+        step2_card = ttk.Frame(
             self.control_frame,
-            text=language("step2_title"),
-            style="SectionStep.TLabel"
+            style="Step2Card.TFrame",
+            padding=(12, 10, 12, 10)
         )
-        self.lbl_step2.grid(
-            row=1,
-            column=0,
-            sticky=tk.W,
-            padx=6,
-            pady=3
-        )
-
-        engine_box = ttk.Frame(
-            self.control_frame,
-            style="Card.TFrame"
-        )
-        engine_box.grid(
-            row=1,
+        step2_card.grid(
+            row=0,
             column=1,
-            sticky=tk.EW,
-            padx=6,
-            pady=3
-        )
-
-        self.lbl_method = ttk.Label(
-            engine_box,
-            text=language("ocr_method_label"),
-            style="Card.TLabel"
-        )
-        self.lbl_method.pack(
-            side=tk.LEFT,
-            padx=(0, 6)
-        )
-
-        self.engine_combo = ttk.Combobox(
-            engine_box,
-            state="readonly",
-            width=36
-        )
-        self._refresh_engine_combo_values()
-        self.engine_combo.pack(
-            side=tk.LEFT,
+            sticky="nsew",
             padx=(0, 8)
         )
+
+        self.lbl_step2 = ttk.Label(
+            step2_card,
+            text=language("step2_title"),
+            style="StepBadge2.TLabel"
+        )
+        self.lbl_step2.pack(anchor=tk.W, pady=(0, 8))
+
+        self.lbl_method = ttk.Label(
+            step2_card,
+            text=language("ocr_method_label"),
+            style="Step2.TLabel"
+        )
+        self.lbl_method.pack(anchor=tk.W, pady=(0, 4))
+
+        self.engine_combo = ttk.Combobox(
+            step2_card,
+            state="readonly",
+            font=(self.ui_font, _scaled_size(11, self.ui_scale)),
+            width=34
+        )
+        self._refresh_engine_combo_values()
+        self.engine_combo.pack(fill=tk.X)
         self.engine_combo.bind(
             "<<ComboboxSelected>>",
             self._on_engine_selected
         )
 
         self.lbl_engine_hint = ttk.Label(
-            engine_box,
+            step2_card,
             text="",
-            style="Hint.TLabel"
+            style="Hint.TLabel",
+            wraplength=360,
+            justify=tk.LEFT
         )
         self.lbl_engine_hint.pack(
-            side=tk.LEFT,
-            padx=(6, 0)
+            anchor=tk.W,
+            fill=tk.X,
+            pady=(8, 0)
         )
         self._update_engine_hint()
 
-        # Action buttons
-
+        # Card 3: Action buttons (dark high-contrast card)
         action_box = ttk.Frame(
             self.control_frame,
-            style="Card.TFrame"
+            style="ActionCard.TFrame",
+            padding=(12, 10, 12, 10)
         )
         action_box.grid(
             row=0,
             column=2,
-            rowspan=2,
-            padx=(10, 4),
-            pady=2,
-            sticky=tk.E
+            sticky="nsew"
         )
 
         self.btn_run = ttk.Button(
@@ -644,23 +750,24 @@ class OCRAppGUI:
         self.btn_run.pack(
             side=tk.TOP,
             fill=tk.X,
-            pady=(0, 4)
+            pady=(0, 6)
         )
 
         self.btn_test = ttk.Button(
             action_box,
             text=f"📊  {language('accuracy_test_button')}",
+            style="Teal.TButton",
             command=self._run_accuracy_test
         )
         self.btn_test.pack(
             side=tk.TOP,
             fill=tk.X,
-            pady=(0, 4)
+            pady=(0, 6)
         )
 
         self.btn_clear = ttk.Button(
             action_box,
-            text=language("clear_button"),
+            text=f"✕  {language('clear_button')}",
             style="Danger.TButton",
             command=self._clear_all
         )
@@ -699,11 +806,12 @@ class OCRAppGUI:
 
         zoom_frame = ttk.Frame(
             self.img_frame,
-            style="Card.TFrame"
+            style="Toolbar.TFrame",
+            padding=(4, 4)
         )
         zoom_frame.pack(
             fill=tk.X,
-            pady=(0, 5)
+            pady=(0, 6)
         )
 
         ttk.Button(
@@ -798,8 +906,8 @@ class OCRAppGUI:
             150,
             text=language("no_image_label"),
             fill="#64748b",
-            font=(self.ui_font, _scaled_size(10, self.ui_scale)),
-            width=300
+            font=(self.ui_font, _scaled_size(12, self.ui_scale)),
+            width=340
         )
 
         self.image_canvas_item = None
@@ -812,7 +920,7 @@ class OCRAppGUI:
         self.lbl_image_info = ttk.Label(
             self.img_frame,
             text="",
-            style="Stats.TLabel",
+            style="ImgInfo.TLabel",
             anchor=tk.W
         )
         self.lbl_image_info.pack(
@@ -834,7 +942,8 @@ class OCRAppGUI:
 
         text_toolbar = ttk.Frame(
             self.text_frame,
-            style="Card.TFrame"
+            style="Toolbar.TFrame",
+            padding=(6, 4)
         )
         text_toolbar.pack(
             fill=tk.X,
@@ -884,13 +993,13 @@ class OCRAppGUI:
         self.text_result = tk.Text(
             text_area_box,
             wrap=tk.WORD,
-            font=(self.mono_font, _scaled_size(10, self.ui_scale)),
+            font=(self.mono_font, _scaled_size(12, self.ui_scale)),
             bg="#ffffff",
             fg="#0f172a",
             relief="solid",
             bd=1,
-            padx=10,
-            pady=10,
+            padx=12,
+            pady=12,
             selectbackground="#bfdbfe",
             undo=True
         )
@@ -924,13 +1033,13 @@ class OCRAppGUI:
             expected_frame,
             height=3,
             wrap=tk.WORD,
-            font=(self.mono_font, _scaled_size(10, self.ui_scale)),
+            font=(self.mono_font, _scaled_size(12, self.ui_scale)),
             bg="#f8fafc",
             fg="#0f172a",
             relief="solid",
             bd=1,
-            padx=8,
-            pady=6,
+            padx=10,
+            pady=8,
             undo=True
         )
         self.expected_text_input.pack(fill=tk.X)
@@ -957,13 +1066,13 @@ class OCRAppGUI:
         self.accuracy_result = tk.Text(
             accuracy_box,
             wrap=tk.NONE,
-            font=(self.mono_font, _scaled_size(10, self.ui_scale)),
+            font=(self.mono_font, _scaled_size(12, self.ui_scale)),
             bg="#ffffff",
             fg="#0f172a",
             relief="solid",
             bd=1,
-            padx=10,
-            pady=10,
+            padx=12,
+            pady=12,
             state=tk.NORMAL
         )
 
@@ -1220,15 +1329,12 @@ class OCRAppGUI:
         self.lbl_language.config(text=language("language_label"))
         self.lbl_ui_scale.config(text=language("ui_scale_label"))
 
-        self.control_frame.config(
-            text=language("config_frame_title")
-        )
         self.lbl_step1.config(text=language("step1_title"))
         self.lbl_step2.config(text=language("step2_title"))
         self.lbl_samples.config(text=language("samples_label"))
 
         self.btn_browse.config(
-            text=language("browse_button")
+            text=f"📁  {language('browse_button')}"
         )
         self.lbl_method.config(
             text=language("ocr_method_label")
@@ -1240,7 +1346,7 @@ class OCRAppGUI:
             text=f"📊  {language('accuracy_test_button')}"
         )
         self.btn_clear.config(
-            text=language("clear_button")
+            text=f"✕  {language('clear_button')}"
         )
         self.btn_copy.config(
             text=f"📋  {language('copy_button')}"
@@ -1294,14 +1400,21 @@ class OCRAppGUI:
     def _apply_ui_scale(self) -> None:
         """Re-applies fonts and chart layout for the current ui_scale."""
         _setup_theme_styles(self.style, self.ui_font, self.ui_scale)
-        mono_sz = _scaled_size(10, self.ui_scale)
-        ui_sz = _scaled_size(10, self.ui_scale)
+        mono_sz = _scaled_size(12, self.ui_scale)
+        ui_sz = _scaled_size(11, self.ui_scale)
+        placeholder_sz = _scaled_size(12, self.ui_scale)
+        self.root.option_add(
+            "*TCombobox*Listbox.font",
+            (self.ui_font, ui_sz)
+        )
+        self.samples_combo.configure(font=(self.ui_font, ui_sz))
+        self.engine_combo.configure(font=(self.ui_font, ui_sz))
         self.text_result.configure(font=(self.mono_font, mono_sz))
         self.accuracy_result.configure(font=(self.mono_font, mono_sz))
         self.expected_text_input.configure(font=(self.mono_font, mono_sz))
         self.preview_canvas.itemconfigure(
             self.image_canvas_placeholder,
-            font=(self.ui_font, ui_sz)
+            font=(self.ui_font, placeholder_sz)
         )
         if self._last_accuracy_comparison is not None:
             self._render_accuracy_chart(self._last_accuracy_comparison)
