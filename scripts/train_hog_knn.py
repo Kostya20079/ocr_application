@@ -93,6 +93,9 @@ DEFAULT_KAGGLE_DATASET = "thomasqazwsxedc/alphabet-characters-fonts-dataset"
 
 def download_kaggle_dataset(dataset_slug: str = DEFAULT_KAGGLE_DATASET) -> Path:
     """Downloads the Kaggle character font dataset via kagglehub and returns its local path."""
+    import os
+
+    os.environ.setdefault("KAGGLEHUB_CACHE", str(Path(__file__).resolve().parent.parent / "data" / "dataset"))
     import kagglehub
 
     path = Path(kagglehub.dataset_download(dataset_slug))

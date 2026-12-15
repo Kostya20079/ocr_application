@@ -1,179 +1,89 @@
 # Optical Character Recognition (OCR) Application
 
-Desktop application for optical character recognition (OCR) with a graphical user interface (GUI), support for bundled sample materials or custom user images, and instant clipboard copying of recognized text. The end target of this project is a standalone `.exe` executable (packaged using PyInstaller).
+Desktop application for optical character recognition (OCR) with a GUI, bundled sample images, custom image support, clipboard copying, and `.txt` export. Can be packaged as a standalone executable using PyInstaller.
 
----
+## OCR Engines
 
-## Character Recognition Methods
-
-The application includes / plans 3 independent OCR engines:
-1. **Template Matching** – A classical approach that compares cropped character segments against a set of reference character templates (`data/templates/`).
-2. **HOG + k-NN** – Numba-accelerated Histogram of Oriented Gradients (HOG) feature extraction combined with a distance-weighted k-Nearest Neighbors (k-NN) classifier trained on all `32×32` images in `data/dataset/` plus `data/templates/` (`scripts/train_hog_knn.py`, cached at `data/models/hog_knn_model.pkl`).
-3. **Custom TensorFlow Model + OpenCV** – A custom deep convolutional neural network (CNN) trained in TensorFlow/Keras integrated with OpenCV for document layout analysis, contour detection, and character/line segmentation.
-
----
+1. **Template Matching** – Compares segmented characters against reference templates (`data/templates/`).
+2. **HOG + k-NN** – HOG feature extraction with a distance-weighted k-NN classifier (`data/models/hog_knn_model.pkl`).
+3. **Custom TensorFlow CNN** – Convolutional neural network exported to ONNX (`data/models/tf_ocr_model.onnx`) for lightweight runtime inference via `onnxruntime`.
 
 ## Project Structure
 
 ```text
 ocr_application/
 ├── data/
-│   ├── samples/                    # Sample images for instant testing
-│   │   ├── text_sample.png         # Light-background text sample
-│   │   └── text_sample1.png        # Dark-background text sample (terminal screenshot)
-│   ├── dataset/                    # 32×32 white-on-black character dataset (Kaggle, git-ignored)
-│   ├── templates/                  # Character templates for Template Matching & k-NN (git-ignored)
-│   └── models/                     # Trained model weights (k-NN, TensorFlow/Keras)
-├── locales/                        # Internationalization / Localization files
-│   ├── pl/messages.json            # Polish translations (Default)
-│   └── en/messages.json            # English translations
-├── src/
-│   ├── app/
-│   │   ├── config.py               # App configuration, constants, resource paths
-│   │   └── gui/
-│   │       └── main_window.py      # Main GUI window (image preview, engine selector, language switcher, text copier)
-│   ├── core/
-│   │   ├── base.py                 # BaseOCREngine abstract base class (unified engine interface)
-│   │   ├── evaluator.py            # Character & full-image accuracy evaluation and reporting
-│   │   ├── postprocessor.py        # Shared typographic case, o/O/0, punctuation, and context disambiguation
-│   │   └── preprocessor.py         # ImagePreprocessor: vectorized Otsu, layout/character segmentation, normalization
-│   ├── engines/
-│   │   ├── template_matching.py    # Engine 1: Template Matching
-│   │   ├── hog_knn.py              # Engine 2: HOG + k-NN
-│   │   └── tf_model.py             # Engine 3: Custom TensorFlow CNN
-│   └── utils/
-│       ├── helpers.py              # Resource path resolution (compatible with PyInstaller sys._MEIPASS)
-│       └── language.py             # Language support manager (PL & EN)
-├── tests/
-│   ├── test_skeleton.py            # Skeleton / smoke tests
-│   ├── test_image_preprocessor.py  # Unit tests for ImagePreprocessor pipeline
-│   ├── test_hog_knn.py             # Unit & integration tests for HOG + k-NN engine
-│   ├── test_template_matching.py   # Unit & integration tests for Template Matching engine
-│   ├── test_postprocessor.py       # Unit tests for case, o/O/0, signs, and path evaluation
-│   ├── test_character_accurency.py # Per-character accuracy benchmark & tests
-│   └── visualize_methods.py        # Visual inspection of segmentation pipeline (paragraphs, lines, characters, normalization)
-├── scripts/
-│   ├── build_exe.py                # Automated build script to compile to a standalone .exe
-│   ├── generate_templates.py       # Generates normalized 32×32 character templates for OCR engines
-│   └── train_hog_knn.py            # MLOps pipeline script to train and serialize the HOG + k-NN model
-├── app.py                          # Main application entry point
-├── OCRApplication.spec             # PyInstaller build specification
-├── requirements.txt                # Project dependencies
-├── .gitignore
-└── README.md
+│   ├── samples/            # Sample images
+│   ├── dataset/            # Training dataset (git-ignored)
+│   ├── templates/          # Generated character templates (git-ignored)
+│   ├── models/             # Trained models (hog_knn_model.pkl, tf_ocr_model.onnx, tf_ocr_classes.json)
+│   └── output/             # Default folder for saving recognized .txt files
+├── locales/                # Translations (pl, en)
+├── src/                    # Application source code
+├── scripts/                # Training, template generation, and build scripts
+├── tests/                  # Unit tests and benchmarks
+├── app.py                  # Application entry point
+├── OCRApplication.spec     # PyInstaller specification
+├── requirements.txt        # Runtime & build dependencies
+└── requirements-train.txt  # Optional training dependencies (TensorFlow, tf2onnx, kagglehub)
 ```
 
----
-
-## Installation & Setup
+## Setup
 
 ### Virtual Environment
 
-#### Linux / macOS
+`requirements.txt` contains runtime and build dependencies. Install `requirements-train.txt` only if you want to train models or export ONNX.
+
+**Linux / macOS:**
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-#### Windows
+**Windows:**
 ```cmd
 py -m venv .venv
 .venv\Scripts\activate.bat
 pip install -r requirements.txt
 ```
 
-### Running the Application
+### Run the Application
 ```bash
 python app.py
 ```
 
-### Running Tests
+### Run Tests
 ```bash
 python -m unittest discover tests
 ```
 
-### Character Recognition Accuracy Test & Benchmark
-To evaluate per-character accuracy percentages, confusion matrices, and comparison tables for all OCR algorithms:
+## Model Preparation (Optional)
+
+If models are not yet generated:
 ```bash
-# Run unit tests with console accuracy report:
-python -m unittest tests/test_character_accurency.py
-
-# Or run the benchmark tool directly with formatted console output:
-python tests/test_character_accurency.py
-
-# Optional: customize samples per character or evaluate all dataset templates:
-python tests/test_character_accurency.py --samples-per-char 5
-python tests/test_character_accurency.py --all-samples
-```
-
-### Visualizing Preprocessing & Segmentation Pipeline
-To visually inspect binarization, paragraph grouping, line isolation, character segmentation, and glyph normalization:
-```bash
-python tests/visualize_methods.py
-```
-
-### Generating Character Templates Dataset
-To generate normalized character templates for the Template Matching and HOG + k-NN engines:
-```bash
-# Generate standard Latin letters (A-Z, a-z):
-python scripts/generate_templates.py --letters-only --size 32
-
-# Or generate all standard letters, digits, and punctuation:
+# 1. Generate character templates
 python scripts/generate_templates.py --size 32
-```
-*Note: Generated image files in `data/templates/` are excluded from git via `.gitignore` to keep repository size lean. Run this script whenever you need to produce or refresh templates.*
 
-### Training HOG + k-NN Model
-The HOG + k-NN engine uses pre-trained weights serialized to `data/models/hog_knn_model.pkl`. By default, training loads **all** available `32×32` images from `data/dataset/` (`389,765` white-on-black uppercase samples) together with `data/templates/` (`6,428` samples across `102` classes including lowercase, digits, and punctuation):
-
-```bash
-# Train on all data/dataset images + data/templates and save to data/models/hog_knn_model.pkl
-# (automatically downloads the Kaggle dataset via kagglehub if data/dataset/ is missing):
+# 2. Train HOG + k-NN model
 python scripts/train_hog_knn.py
 
-# Force downloading the latest Kaggle dataset via kagglehub before training:
-python scripts/train_hog_knn.py --download-dataset -k 3
+# 3. Download dataset & train TensorFlow CNN (requires requirements-train.txt)
+python scripts/download_tf_dataset.py
+python scripts/train_tf_model.py
 
-# Optional: customize dataset/template directories, sample cap, destination path, or k neighbors:
-python scripts/train_hog_knn.py --dataset-dir data/dataset --templates-dir data/templates --output-model data/models/hog_knn_model.pkl -k 3
-
-# Optional: cap external dataset samples for fast experimentation:
-python scripts/train_hog_knn.py --max-dataset-samples 10000
-
-# Train with verbose logging:
-python scripts/train_hog_knn.py -v
+# Or export an existing .keras model to .onnx
+python scripts/train_tf_model.py --export-onnx-only data/models/tf_ocr_model.keras
 ```
 
-The training pipeline automatically:
-1. Validates `data/templates/index.json` and loads `data/dataset/character_font/images.npy` + `labels.npy` (or `data/dataset/Images/` fallback) in memory-mapped chunks.
-2. Binarizes white-on-black `32×32` glyphs to match inference normalization and extracts `324`-dimensional HOG feature vectors in parallel via Numba.
-3. Fits a distance-weighted k-NN classifier (`k=3`, brute-force Euclidean distance for fast BLAS inference in 324D).
-4. Executes quality gate verification on sample text (`data/samples/text-sample1.png`).
-5. Serializes the trained model artifact to `data/models/hog_knn_model.pkl`.
+## Building Standalone Executable
 
----
-
-## Building Standalone Executable (.exe)
-
-Before building for the first time, make sure you have activated your virtual environment, installed dependencies, generated templates (`python scripts/generate_templates.py --size 32`), and trained the HOG + k-NN model (`python scripts/train_hog_knn.py`).
-
-You can compile the application into a standalone executable (or binary on Linux/macOS) using the provided build script:
+Build from a clean environment with only `requirements.txt` installed:
 
 ```bash
 python scripts/build_exe.py
 ```
 
-The output executable along with bundled resources (`data/`, `locales/`, and `_internal/`) will be generated inside the `dist/OCRApplication/` directory.
-
-To run the built application:
-- **Linux / macOS:**
-  ```bash
-  ./dist/OCRApplication/OCRApplication
-  ```
-- **Windows:**
-  ```cmd
-  dist\OCRApplication\OCRApplication.exe
-  ```
-
-> **Note:** Always run the executable from `dist/OCRApplication/`, not `build/OCRApplication/`. The `build/` directory only contains intermediate PyInstaller build files and does not include the `_internal/` shared libraries.
+The executable is created in `dist/OCRApplication/`:
+- **Linux / macOS:** `./dist/OCRApplication/OCRApplication`
+- **Windows:** `dist\OCRApplication\OCRApplication.exe`
