@@ -13,6 +13,8 @@ data/raw/*
 data/processed/*
 data/templates/*
 data/dataset/*
+data/output/*
 !data/**/.gitkeep
 *.egg-info/
 .idea/
+.venv-build/

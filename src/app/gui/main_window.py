@@ -24,7 +24,7 @@ except ImportError:
     Image = None  # type: ignore
     ImageTk = None  # type: ignore
 
-from src.app.config import SAMPLES_DIR, DEFAULT_LOCALE
+from src.app.config import SAMPLES_DIR, OUTPUT_DIR, DEFAULT_LOCALE
 from src.core.evaluator import CharacterAccuracyEvaluator, AccuracyComparisonReport
 from src.engines import TemplateMatchingOCR, HogKnnOCR, TensorFlowOCR
 from src.utils.language import language
@@ -1936,8 +1936,11 @@ class OCRAppGUI:
             else "ocr_result.txt"
         )
 
+        OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+
         file_path = filedialog.asksaveasfilename(
             title=language("save_button"),
+            initialdir=str(OUTPUT_DIR),
             initialfile=default_name,
             defaultextension=".txt",
             filetypes=[

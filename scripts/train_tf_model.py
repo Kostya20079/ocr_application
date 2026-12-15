@@ -19,7 +19,6 @@ import logging
 from pathlib import Path
 import platform
 import sys
-import tempfile
 import time
 from typing import Any
 
@@ -690,14 +689,22 @@ def export_onnx_model(model: tf.keras.Model, onnx_path: Path) -> Path:
 
     export_model = _strip_augmentation_for_inference(model)
     onnx_path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory() as tmp_dir:
-        saved_model_dir = Path(tmp_dir) / "saved_model"
-        export_model.export(str(saved_model_dir))
-        tf2onnx.convert.from_saved_model(
-            str(saved_model_dir),
-            output_path=str(onnx_path),
-            opset=13,
-        )
+    input_shape = tuple(export_model.input_shape)
+    input_spec = tf.TensorSpec(
+        shape=(None, *(int(dim) for dim in input_shape[1:])),
+        dtype=tf.float32,
+        name="glyph_input",
+    )
+    infer_fn = tf.function(
+        lambda x: export_model(x, training=False),
+        input_signature=[input_spec],
+    )
+    tf2onnx.convert.from_function(
+        infer_fn,
+        input_signature=[input_spec],
+        opset=13,
+        output_path=str(onnx_path),
+    )
     logger.info("Exported ONNX model to %s", onnx_path)
     return onnx_path
 
@@ -765,7 +772,10 @@ def _resolve_datasets(config: TrainingConfig) -> tuple[tf.data.Dataset, tf.data.
             return combined
 
     if dataset_path is None:
-        dataset_path = download_kaggle_dataset(config.dataset_slug)
+        raise FileNotFoundError(
+            f"No local dataset found in {DEFAULT_DATASET_DIR}. "
+            "Run `python scripts/download_tf_dataset.py` first or pass `--dataset-dir`."
+        )
 
     return build_tf_datasets(
         dataset_dir=dataset_path,
